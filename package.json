@@ -12,6 +12,38 @@
   "scripts": {
     "render": "node src/cli.ts render",
     "check": "node src/cli.ts check",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "prepublishOnly": "npm test",
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build"
+  },
+  "license": "MIT",
+  "files": [
+    "bin",
+    "dist",
+    "data",
+    "examples",
+    "README.md"
+  ],
+  "keywords": [
+    "XCL",
+    "linyun",
+    "兴语",
+    "renderer",
+    "svg"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Hello-World2333/xcl.git"
+  },
+  "homepage": "https://github.com/Hello-World2333/xcl#readme",
+  "bugs": {
+    "url": "https://github.com/Hello-World2333/xcl/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }
