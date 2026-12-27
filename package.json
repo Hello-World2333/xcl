@@ -1,0 +1,17 @@
+{
+  "name": "@linyun-host/xcl",
+  "version": "0.1.0",
+  "description": "XCL 渲染器 CLI（TypeScript / Node ESM）",
+  "type": "module",
+  "bin": {
+    "xcl": "./bin/xcl.mjs"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "render": "node src/cli.ts render",
+    "check": "node src/cli.ts check",
+    "test": "node --test tests/*.test.ts"
+  }
+}

@@ -1,0 +1,63 @@
+# xcl — 兴语（XCL）渲染器 CLI
+
+用 TypeScript + Node ESM 编写的 XCL 渲染器命令行工具：解析 XCL 语法、按游戏同款几何算法求值，输出单字/整句 SVG 或 HTML 预览页。
+
+## 快速开始
+
+需要 Node.js >= 22.23.4。
+
+```bash
+cd ~/xcl
+
+# 校验
+node src/cli.ts check ../excl/examples/valid.xcl
+
+# 渲染为整句 SVG（默认单字形 256px；下面输出 96px 格子）
+node src/cli.ts render ../excl/examples/valid.xcl -o out.svg --size 96
+
+# 渲染为 HTML 预览（深色舞台 + 源码）
+node src/cli.ts render ../excl/examples/valid.xcl --format html -o out.html
+
+# 规范化 XCL / 查看 AST / 查词
+node src/cli.ts fmt input.xcl
+node src/cli.ts ast input.xcl
+node src/cli.ts words love
+
+# 测试
+node --test tests/*.test.ts
+```
+
+`render` 选项：
+
+- `--size N`：单个字形格子边长（默认 256px）
+- `--padding N`：画布外边距（默认 24px）
+- `--stroke COLOR`：笔画颜色（默认 `#FFE6B3`）
+- `--background COLOR`：背景色（默认 `#000000`，`transparent` 输出透明底）
+- `--stroke-width N`：线宽（默认 0.068，与 xwiki Glyph.tsx 一致）
+- `--line-spacing N`：行距倍数（默认 1.5）
+- `--letter-spacing N`：额外字间距（默认 0）
+- `--format svg|html`：输出格式（默认 svg）
+- `-o FILE`：输出文件（默认 stdout）
+
+输入为 `-` 时从 stdin 读取。
+
+## XCL 语法（与 linyun-xing-wiki 渲染器一致）
+
+- **词**：字库中的文字名（`[A-Za-z0-9_.]+`），例如 `me`、`welcome`、`air`、`love`、`1e1`、`1en1`。
+- **空槽**：`|`。
+- **换行**：`line()`，仅限顶层。
+- **一元结构**：`d(w)`、`vd(w)`、`t(w)`、`q(w)`、`shrink(w)`、`flr(w)`、`fud(w)`、`fb(w)`。
+- **二元结构**：`lr(a b [mod])`、`ud(a b [mod])`、`oi/ou/od/ol/or/our/oul/odr/odl/over(a b [mod])`；`mod` 为可选修饰符。
+  - `lr` / `ud` 修饰符：`eq`、`first`、`second`、`spaced`、`tight`、`tighter`。
+  - 其它（`over` 除外）修饰符：`more`、`less`、`tiny`。
+- **指数**：`exp(w number)`，正数在字形上方加横线，负数在下方加横线；绝对值 ≤ 64。
+- 参数以空白分隔；`line()` 等调用可嵌套结构函数。
+
+## 实现说明
+
+- `src/geometry.ts` 与 `src/visualShape.ts` 复刻 wiki 的 `Pos_combine / Normalize / Scale_to` 几何算法与 `visualShape(sentence: true)` 渲染管线：独体字与组合字形都归一化到标准字格（最大半径 1），空槽在组合阶段以 ghost 单位框占位并在最终输出过滤，`!` 独体词保留原点偏移；线宽默认 0.068 与 `Glyph.tsx` 一致。
+- `src/dictionary.ts` 加载 `data/words.json`（从 `~/linyun-xing-wiki/src/data/words.json` 复制的只读副本，共 1425 条，含独体坐标与结构构件），递归求字形并带环检测与缓存。
+- `src/dsl.ts` 解析/序列化/求值 XCL 节点，未知词、缺参、未知修饰符、参数过多等给出定位诊断。
+- `src/render.ts` 生成单字形标准字格 SVG（`viewBox="-1.1 -1.1 2.2 2.2"`）与整句 SVG（格子留白、字距、行距、空槽占位）。
+- `src/cli.ts` 提供 `render / check / fmt / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
+- 输出格式为 SVG / HTML；不依赖任何第三方 npm 包。
