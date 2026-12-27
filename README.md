@@ -61,9 +61,12 @@ node --test tests/*.test.ts
 - `src/render.ts` 生成单字形标准字格 SVG（`viewBox="-1.1 -1.1 2.2 2.2"`）与整句 SVG（格子留白、字距、行距、空槽占位）。
 - `src/cli.ts` 提供 `render / check / fmt / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
 - 输出格式为 SVG / HTML；不依赖任何第三方 npm 包。
-## npm 安装与发布
 
-发布后全局安装：
+## npm 安装
+
+已发布到 npm：https://www.npmjs.com/package/@linyun-host/xcl
+
+全局安装：
 
 ```bash
 npm install -g @linyun-host/xcl
@@ -71,7 +74,16 @@ xcl version
 xcl render input.xcl -o output.svg
 ```
 
-从仓库发布（先把仓库克隆到本机并切到 `xcl` 目录）：
+也可以不全局安装，临时运行：
+
+```bash
+npx @linyun-host/xcl version
+npx @linyun-host/xcl render input.xcl -o output.svg
+```
+
+## 维护者发布
+
+从仓库构建并发布（先把仓库克隆到本机并切到 `xcl` 目录）：
 
 ```bash
 npm login --scope=@linyun-host
@@ -81,4 +93,4 @@ npm pack --dry-run
 npm publish --access public
 ```
 
-如果版本号已存在，先修改 `package.json` 的 `version`（以及 `src/cli.ts` 的 `VERSION` 保持一致）再发布。
+`prepack` 会自动构建 `dist/`，`prepublishOnly` 会自动运行测试。如果版本号已存在，先修改 `package.json` 的 `version`（以及 `src/cli.ts` 的 `VERSION` 保持一致）再发布。
