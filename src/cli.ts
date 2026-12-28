@@ -14,7 +14,7 @@ import { sentenceToSvg, shapeToSvg } from './render.ts';
 import { visualShape } from './visualShape.ts';
 import type { Shape } from './geometry.ts';
 
-const VERSION = '0.1.28';
+const VERSION = '0.1.29';
 const XCL_MAX_LENGTH = 4096;
 
 function usage(): string {
