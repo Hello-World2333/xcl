@@ -18,8 +18,9 @@ node src/cli.ts render ../excl/examples/valid.xcl -o out.svg --size 96
 # 渲染为 HTML 预览（深色舞台 + 源码）
 node src/cli.ts render ../excl/examples/valid.xcl --format html -o out.html
 
-# 规范化 XCL / 查看 AST / 查词
+# 格式化 XCL / 查看 AST / 查词
 node src/cli.ts fmt input.xcl
+node src/cli.ts fmt input.xcl --write --indent 2 --print-width 80
 node src/cli.ts ast input.xcl
 node src/cli.ts words love
 
@@ -41,6 +42,8 @@ node --test tests/*.test.ts
 
 输入为 `-` 时从 stdin 读取。
 
+`fmt` 可配置：`--indent N`（默认 4，1..16）、`--tabs`、`--print-width N`（默认 100，`0` 关闭折行）、`--no-final-newline`、`--keep-trailing-whitespace`、`--max-blank-lines N`（默认 1）；默认写 stdout，`-o FILE` 写文件，`--write` / `-w` 原地覆盖。格式化只把 `line()` 当作语义换行：合并多余空白，超宽时把结构调用参数逐行缩进展开，闭合 `)` 对齐调用缩进。
+
 ## XCL 语法（与 linyun-xing-wiki 渲染器一致）
 
 - **词**：字库中的文字名（`[A-Za-z0-9_.]+`），例如 `me`、`welcome`、`air`、`love`、`1e1`、`1en1`。
@@ -59,7 +62,7 @@ node --test tests/*.test.ts
 - `src/dictionary.ts` 加载 `data/words.json`（从 `~/linyun-xing-wiki/src/data/words.json` 复制的只读副本，共 1425 条，含独体坐标与结构构件），递归求字形并带环检测与缓存。
 - `src/dsl.ts` 解析/序列化/求值 XCL 节点，未知词、缺参、未知修饰符、参数过多等给出定位诊断。
 - `src/render.ts` 生成单字形标准字格 SVG（`viewBox="-1.1 -1.1 2.2 2.2"`）与整句 SVG（格子留白、字距、行距、空槽占位）。
-- `src/cli.ts` 提供 `render / check / fmt / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
+- `src/format.ts` 提供可配置的 XCL 格式化器（与 excl 仓库同步）；`src/cli.ts` 提供 `render / check / fmt / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
 - 输出格式为 SVG / HTML；不依赖任何第三方 npm 包。
 
 ## npm 安装

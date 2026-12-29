@@ -71,3 +71,40 @@ test('CLI check/render/fmt smoke test', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('CLI fmt supports configurable line width, indent and write mode', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcl-fmt-'));
+  try {
+    const input = path.join(dir, 'in.xcl');
+    fs.writeFileSync(
+      input,
+      'me welcome you line() lr(me lr(me lr(me you))) line() me air\n',
+      'utf8',
+    );
+    const cli = new URL('../src/cli.ts', import.meta.url).pathname;
+    const fmt = spawnSync(
+      process.execPath,
+      [cli, 'fmt', input, '--indent', '2', '--print-width', '20'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(fmt.status, 0, fmt.stderr);
+    assert.equal(
+      fmt.stdout,
+      'me welcome you\n  line()\nlr(\n  me\n  lr(me lr(me you))\n) line()\nme air\n',
+    );
+    const write = spawnSync(process.execPath, [cli, 'fmt', input, '--write', '--print-width', '0'], {
+      encoding: 'utf8',
+    });
+    assert.equal(write.status, 0, write.stderr);
+    assert.equal(
+      fs.readFileSync(input, 'utf8'),
+      'me welcome you line()\nlr(me lr(me lr(me you))) line()\nme air\n',
+    );
+    const bad = spawnSync(process.execPath, [cli, 'fmt', input, '--indent', '0'], {
+      encoding: 'utf8',
+    });
+    assert.equal(bad.status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -13,8 +13,9 @@ import {
 import { sentenceToSvg, shapeToSvg } from './render.ts';
 import { visualShape } from './visualShape.ts';
 import type { Shape } from './geometry.ts';
+import { formatXcl, type FormatOptions } from './format.ts';
 
-const VERSION = '0.1.31';
+const VERSION = '0.1.33';
 const XCL_MAX_LENGTH = 4096;
 
 function usage(): string {
@@ -25,7 +26,7 @@ function usage(): string {
              [--stroke COLOR] [--background COLOR|transparent] [--stroke-width N]
              [--line-spacing N] [--letter-spacing N]
   xcl check <input.xcl>
-  xcl fmt <input.xcl>
+  xcl fmt <input.xcl> [-o output] [--write] [格式化选项]
   xcl ast <input.xcl>
   xcl words [query]
   xcl version
@@ -34,6 +35,10 @@ function usage(): string {
 说明:
   - 输入为 - 时从标准输入读取。
   - render 默认输出整句 SVG；--format html 输出带深色背景和源码的预览页。
+  - fmt 只把 line() 当作语义换行：合并多余空白、按行宽展开结构调用；默认输出到 stdout，
+    -o 写文件，--write 原地覆盖；格式化选项：--indent N（默认 4）、--tabs、
+    --print-width N（默认 100，0 关闭折行）、--no-final-newline、--keep-trailing-whitespace、
+    --max-blank-lines N（默认 1）。
   - 字形词库随项目 data/words.json 提供（来自 linyun-xing-wiki 的只读副本）。
 `;
 }
@@ -51,6 +56,8 @@ interface Args {
   lineSpacing: number;
   letterSpacing: number;
   query?: string;
+  write: boolean;
+  fmt: FormatOptions;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -64,6 +71,8 @@ function parseArgs(argv: string[]): Args {
     strokeWidth: 0.068,
     lineSpacing: 1.5,
     letterSpacing: 0,
+    write: false,
+    fmt: {},
   };
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -85,6 +94,25 @@ function parseArgs(argv: string[]): Args {
     else if (a === '--stroke-width') args.strokeWidth = Number(next());
     else if (a === '--line-spacing') args.lineSpacing = Number(next());
     else if (a === '--letter-spacing') args.letterSpacing = Number(next());
+    else if (a === '-w' || a === '--write') args.write = true;
+    else if (a === '--indent') {
+      const n = Number(next());
+      if (!Number.isInteger(n) || n < 1 || n > 16) throw new Error('--indent 需要 1..16 的整数');
+      args.fmt.indentSize = n;
+    }
+    else if (a === '--tabs') args.fmt.useTabs = true;
+    else if (a === '--print-width') {
+      const n = Number(next());
+      if (!Number.isInteger(n) || n < 0) throw new Error('--print-width 需要非负整数');
+      args.fmt.printWidth = n;
+    }
+    else if (a === '--no-final-newline') args.fmt.finalNewline = false;
+    else if (a === '--keep-trailing-whitespace') args.fmt.trimTrailingWhitespace = false;
+    else if (a === '--max-blank-lines') {
+      const n = Number(next());
+      if (!Number.isInteger(n) || n < 0) throw new Error('--max-blank-lines 需要非负整数');
+      args.fmt.maxBlankLines = n;
+    }
     else if (a === '-h' || a === '--help') args.command = 'help';
     else if (a === '-v' || a === '--version') args.command = 'version';
     else if (a === '-') positional.push(a);
@@ -219,11 +247,7 @@ function main(): number {
 
   if (args.command === 'fmt') {
     try {
-      const nodes = parseDsl(input.source, dict);
-      const out = nodesToDsl(nodes) + '\n';
-      if (args.output) fs.writeFileSync(args.output, out, 'utf8');
-      else process.stdout.write(out);
-      return 0;
+      parseDsl(input.source, dict);
     } catch (e) {
       if (e instanceof DslError) {
         const { line, col } = offsetToLineCol(input.source, e.pos);
@@ -232,6 +256,19 @@ function main(): number {
       }
       throw e;
     }
+    if (args.write && input.name === '<stdin>') {
+      console.error('xcl: --write 不能用于 stdin');
+      return 2;
+    }
+    if (args.write && args.output) {
+      console.error('xcl: --write 与 -o 不能同时使用');
+      return 2;
+    }
+    const result = formatXcl(input.source, args.fmt);
+    if (args.write) fs.writeFileSync(input.name, result.text, 'utf8');
+    else if (args.output) fs.writeFileSync(args.output, result.text, 'utf8');
+    else process.stdout.write(result.text);
+    return 0;
   }
 
   if (args.command === 'ast') {
