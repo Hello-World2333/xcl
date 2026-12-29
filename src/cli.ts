@@ -16,7 +16,7 @@ import type { Shape } from './geometry.ts';
 import { formatXcl } from './format.ts';
 import { resolveFormatOptions } from './formatConfig.ts';
 
-const VERSION = '0.1.37';
+const VERSION = '0.1.38';
 const XCL_MAX_LENGTH = 4096;
 
 function usage(): string {
