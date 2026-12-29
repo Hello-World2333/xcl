@@ -11,10 +11,22 @@ export const DEFAULT_FORMAT_OPTIONS: Required<FormatOptions> = Object.freeze({
   finalNewline: true,
   trimTrailingWhitespace: true,
   maxBlankLines: 1,
+  linePipeIndent: true,
+  breakAfterNewline: true,
+  continuationIndentSize: 4,
+  lineEnding: 'lf',
+  wrapMode: 'fill',
+  spaceInsideBrackets: false,
+  closingBracketOnOwnLine: true,
+  objectWrap: 'preserve',
+  blankLinesAfterDirectives: 0,
+  blankLinesBetweenDeclarations: 0,
+  alignTrailingComments: false,
+  spaceBeforeLineComment: 1,
 });
 
 const SUPPORTED_KEYS_TEXT =
-  'indentSize、useTabs、printWidth、spaceInsideBraces、finalNewline、trimTrailingWhitespace、maxBlankLines';
+  'indentSize、useTabs、printWidth、spaceInsideBraces、finalNewline、trimTrailingWhitespace、maxBlankLines、linePipeIndent、breakAfterNewline、continuationIndentSize、lineEnding、wrapMode、spaceInsideBrackets、closingBracketOnOwnLine、objectWrap、blankLinesAfterDirectives、blankLinesBetweenDeclarations、alignTrailingComments、spaceBeforeLineComment';
 
 export class FormatConfigError extends Error {
   constructor(message: string) {
@@ -33,6 +45,33 @@ function expectBoolean(raw: Record<string, unknown>, key: keyof FormatOptions, f
     throw new FormatConfigError(`${filePath}: ${key} 必须是 true 或 false`);
   }
   return value;
+}
+
+function expectInt(
+  raw: Record<string, unknown>,
+  key: keyof FormatOptions,
+  filePath: string,
+  min: number,
+  max: number,
+): number {
+  const value = raw[key];
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new FormatConfigError(`${filePath}: ${key} 必须是 ${min} 到 ${max} 的整数`);
+  }
+  return value;
+}
+
+function expectEnum<T extends string>(
+  raw: Record<string, unknown>,
+  key: keyof FormatOptions,
+  filePath: string,
+  values: readonly T[],
+): T {
+  const value = raw[key];
+  if (typeof value !== 'string' || !values.includes(value as T)) {
+    throw new FormatConfigError(`${filePath}: ${key} 必须是 ${values.map((v) => `"${v}"`).join(' / ')} 之一`);
+  }
+  return value as T;
 }
 
 export function parseFormatConfig(text: string, filePath: string): FormatOptions {
@@ -65,11 +104,30 @@ export function parseFormatConfig(text: string, filePath: string): FormatOptions
         throw new FormatConfigError(`${filePath}: maxBlankLines 必须是 0 到 1000 的整数`);
       }
       options.maxBlankLines = value;
+    } else if (key === 'continuationIndentSize') {
+      options.continuationIndentSize = expectInt(raw, key, filePath, 0, 16);
+    } else if (key === 'blankLinesAfterDirectives') {
+      options.blankLinesAfterDirectives = expectInt(raw, key, filePath, 0, 3);
+    } else if (key === 'blankLinesBetweenDeclarations') {
+      options.blankLinesBetweenDeclarations = expectInt(raw, key, filePath, 0, 3);
+    } else if (key === 'spaceBeforeLineComment') {
+      options.spaceBeforeLineComment = expectInt(raw, key, filePath, 1, 4);
+    } else if (key === 'lineEnding') {
+      options.lineEnding = expectEnum(raw, key, filePath, ['lf', 'crlf', 'preserve'] as const);
+    } else if (key === 'wrapMode') {
+      options.wrapMode = expectEnum(raw, key, filePath, ['fill', 'onePerLine'] as const);
+    } else if (key === 'objectWrap') {
+      options.objectWrap = expectEnum(raw, key, filePath, ['preserve', 'always', 'never'] as const);
     } else if (
       key === 'useTabs' ||
       key === 'spaceInsideBraces' ||
       key === 'finalNewline' ||
-      key === 'trimTrailingWhitespace'
+      key === 'trimTrailingWhitespace' ||
+      key === 'linePipeIndent' ||
+      key === 'breakAfterNewline' ||
+      key === 'spaceInsideBrackets' ||
+      key === 'closingBracketOnOwnLine' ||
+      key === 'alignTrailingComments'
     ) {
       options[key] = expectBoolean(raw, key, filePath);
     } else {

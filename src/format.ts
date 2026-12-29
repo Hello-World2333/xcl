@@ -17,6 +17,9 @@ import path from 'node:path';
  */
 
 export type FormatLanguage = 'excl' | 'xcl';
+export type LineEnding = 'lf' | 'crlf' | 'preserve';
+export type WrapMode = 'fill' | 'onePerLine';
+export type ObjectWrap = 'preserve' | 'always' | 'never';
 
 export interface FormatOptions {
   /** Spaces per indentation level (default 4). */
@@ -33,6 +36,30 @@ export interface FormatOptions {
   trimTrailingWhitespace?: boolean;
   /** Maximum consecutive blank lines to keep (default 1; 0 removes them). */
   maxBlankLines?: number;
+  /** Break and indent after semantic newline followed by `|` (default true). */
+  linePipeIndent?: boolean;
+  /** Force a source line break after `line()` / `newline` (default true). */
+  breakAfterNewline?: boolean;
+  /** Extra indent width for continuation lines; defaults to `indentSize`. */
+  continuationIndentSize?: number;
+  /** Output line ending (default `lf`). */
+  lineEnding?: LineEnding;
+  /** Long-line wrapping style (default `fill`). */
+  wrapMode?: WrapMode;
+  /** Add spaces inside brackets `[ 1 2 ]` (default false). */
+  spaceInsideBrackets?: boolean;
+  /** Put closing brackets on their own line when multiline (default true). */
+  closingBracketOnOwnLine?: boolean;
+  /** Object literal wrapping style (default `preserve`). */
+  objectWrap?: ObjectWrap;
+  /** Blank lines after a directive block before code (default 0). */
+  blankLinesAfterDirectives?: number;
+  /** Blank lines between top-level declarations (default 0). */
+  blankLinesBetweenDeclarations?: number;
+  /** Align consecutive trailing line comments (default false). */
+  alignTrailingComments?: boolean;
+  /** Spaces between code and a trailing `//` comment (default 1). */
+  spaceBeforeLineComment?: number;
 }
 
 /** Formatting context (not stored in `.exclfmt.json`). */
@@ -56,6 +83,18 @@ interface ResolvedFormatOptions {
   finalNewline: boolean;
   trimTrailingWhitespace: boolean;
   maxBlankLines: number;
+  linePipeIndent: boolean;
+  breakAfterNewline: boolean;
+  continuationIndentSize: number;
+  lineEnding: LineEnding;
+  wrapMode: WrapMode;
+  spaceInsideBrackets: boolean;
+  closingBracketOnOwnLine: boolean;
+  objectWrap: ObjectWrap;
+  blankLinesAfterDirectives: number;
+  blankLinesBetweenDeclarations: number;
+  alignTrailingComments: boolean;
+  spaceBeforeLineComment: number;
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -64,20 +103,47 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
 }
 
 function resolveOptions(options: FormatOptions = {}): ResolvedFormatOptions {
+  const indentSize = clampInt(options.indentSize, 4, 1, 16);
   return {
-    indentSize: clampInt(options.indentSize, 4, 1, 16),
+    indentSize,
     useTabs: options.useTabs === true,
     printWidth: options.printWidth === undefined ? 100 : clampInt(options.printWidth, 100, 0, 10000),
     spaceInsideBraces: options.spaceInsideBraces !== false,
     finalNewline: options.finalNewline !== false,
     trimTrailingWhitespace: options.trimTrailingWhitespace !== false,
     maxBlankLines: options.maxBlankLines === undefined ? 1 : clampInt(options.maxBlankLines, 1, 0, 1000),
+    linePipeIndent: options.linePipeIndent !== false,
+    breakAfterNewline: options.breakAfterNewline !== false,
+    continuationIndentSize:
+      options.continuationIndentSize === undefined
+        ? indentSize
+        : clampInt(options.continuationIndentSize, indentSize, 0, 16),
+    lineEnding: options.lineEnding ?? 'lf',
+    wrapMode: options.wrapMode ?? 'fill',
+    spaceInsideBrackets: options.spaceInsideBrackets === true,
+    closingBracketOnOwnLine: options.closingBracketOnOwnLine !== false,
+    objectWrap: options.objectWrap ?? 'preserve',
+    blankLinesAfterDirectives: clampInt(options.blankLinesAfterDirectives, 0, 0, 3),
+    blankLinesBetweenDeclarations: clampInt(options.blankLinesBetweenDeclarations, 0, 0,3),
+    alignTrailingComments: options.alignTrailingComments === true,
+    spaceBeforeLineComment: clampInt(options.spaceBeforeLineComment, 1, 1, 4),
   };
 }
 
+function renderIndentColumns(columns: number, opts: ResolvedFormatOptions): string {
+  if (columns <= 0) return '';
+  if (!opts.useTabs) return ' '.repeat(columns);
+  const tabs = Math.floor(columns / opts.indentSize);
+  const spaces = columns % opts.indentSize;
+  return '\t'.repeat(tabs) + ' '.repeat(spaces);
+}
+
 function indentText(level: number, opts: ResolvedFormatOptions): string {
-  if (level <= 0) return '';
-  return opts.useTabs ? '\t'.repeat(level) : ' '.repeat(level * opts.indentSize);
+  return renderIndentColumns(level * opts.indentSize, opts);
+}
+
+function indentWithExtra(level: number, extraColumns: number, opts: ResolvedFormatOptions): string {
+  return renderIndentColumns(level * opts.indentSize + extraColumns, opts);
 }
 
 function visualWidth(text: string, opts: ResolvedFormatOptions): number {
@@ -86,27 +152,99 @@ function visualWidth(text: string, opts: ResolvedFormatOptions): number {
   return width;
 }
 
-function normalizeOutputLines(lines: string[], opts: ResolvedFormatOptions): string {
+function resolveEol(source: string, opts: ResolvedFormatOptions): string {
+  if (opts.lineEnding === 'crlf') return '\r\n';
+  if (opts.lineEnding === 'preserve') return source.includes('\r\n') ? '\r\n' : '\n';
+  return '\n';
+}
+
+function findTrailingLineComment(line: string): number {
+  let inString = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inString) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '/' && line[i + 1] === '/') return i;
+  }
+  return -1;
+}
+
+function alignTrailingComments(lines: string[], opts: ResolvedFormatOptions): string[] {
+  if (!opts.alignTrailingComments) return lines;
+  const result = lines.slice();
+  const entryOf = (line: string): { code: string; comment: string } | null => {
+    if (line.trimStart().startsWith('#')) return null;
+    const idx = findTrailingLineComment(line);
+    if (idx < 0) return null;
+    const code = line.slice(0, idx).replace(/[ \t]+$/g, '');
+    if (code.trim() === '') return null;
+    return { code, comment: line.slice(idx) };
+  };
+  let i = 0;
+  while (i < result.length) {
+    const first = entryOf(result[i]);
+    if (!first) {
+      i++;
+      continue;
+    }
+    const group: Array<{ index: number; code: string; comment: string }> = [];
+    let maxWidth = 0;
+    let j = i;
+    while (j < result.length) {
+      const entry = entryOf(result[j]);
+      if (!entry) break;
+      group.push({ index: j, ...entry });
+      maxWidth = Math.max(maxWidth, visualWidth(entry.code, opts));
+      j++;
+    }
+    const target = maxWidth + opts.spaceBeforeLineComment;
+    for (const entry of group) {
+      const gap = Math.max(opts.spaceBeforeLineComment, target - visualWidth(entry.code, opts));
+      result[entry.index] = entry.code + ' '.repeat(gap) + entry.comment;
+    }
+    i = j;
+  }
+  return result;
+}
+
+function normalizeOutputLines(lines: string[], opts: ResolvedFormatOptions, source: string): string {
+  const eol = resolveEol(source, opts);
+  const aligned = alignTrailingComments(lines, opts);
   // Drop leading/trailing empty lines; formatter output is always compact at file edges.
   let start = 0;
-  let end = lines.length;
-  while (start < end && lines[start].trim() === '') start++;
-  while (end > start && lines[end - 1].trim() === '') end--;
+  let end = aligned.length;
+  while (start < end && aligned[start].trim() === '') start++;
+  while (end > start && aligned[end - 1].trim() === '') end--;
   if (start >= end) return '';
-  const slice = lines.slice(start, end);
+  const slice = aligned.slice(start, end);
   const cleaned: string[] = [];
+  const maxBlankLimit = Math.max(
+    opts.maxBlankLines,
+    opts.blankLinesAfterDirectives,
+    opts.blankLinesBetweenDeclarations,
+  );
   let blankRun = 0;
   for (const line of slice) {
     const text = opts.trimTrailingWhitespace ? line.replace(/[ \t]+$/g, '') : line;
     if (text.trim() === '') {
       blankRun++;
-      if (blankRun <= opts.maxBlankLines) cleaned.push(text);
+      if (blankRun <= maxBlankLimit) cleaned.push(text);
     } else {
       blankRun = 0;
       cleaned.push(text);
     }
   }
-  return cleaned.join('\n') + (opts.finalNewline ? '\n' : '');
+  return cleaned.join(eol) + (opts.finalNewline ? eol : '');
 }
 
 /* ================================================================== *
@@ -268,28 +406,38 @@ function unescapeIncludePath(raw: string): string {
   return out;
 }
 
-/** Extract the macro key: the contiguous token sequence right after `#define`. */
-function parseDefineKey(directiveRaw: string): string | undefined {
+/** Extract the macro key and replacement body from a `#define` directive. */
+function parseDefineDirective(directiveRaw: string): { key: string; body: string } | undefined {
   const rest = directiveRaw.replace(/^#define\b/, '').trimStart();
   const parts = scanExclTokens(rest);
   if (parts.length === 0) return undefined;
   let key = parts[0].raw;
-  let prev = parts[0];
+  let last = 0;
   for (let i = 1; i < parts.length; i++) {
-    if (prev.end !== parts[i].start) break;
+    if (parts[last].end !== parts[i].start) break;
     key += parts[i].raw;
-    prev = parts[i];
+    last = i;
   }
-  return key;
+  const after = rest.slice(parts[last].end);
+  const bodyTokens = scanExclTokens(after);
+  let commentStart: number | undefined;
+  for (const tok of bodyTokens) {
+    if (tok.kind === 'lineComment') {
+      commentStart = tok.start;
+      break;
+    }
+  }
+  const body = after.slice(0, commentStart).trim();
+  return { key, body };
 }
 
-/** Collect every macro key defined in the file and in its recursive `#include`s. */
-function collectMacroKeys(
+/** Collect macro definitions from the file and its recursive `#include`s. */
+function collectMacroDefinitions(
   source: string,
   context: FormatContext,
   rootTokens?: ExclToken[],
-): Set<string> {
-  const keys = new Set<string>();
+): Map<string, string> {
+  const macros = new Map<string, string>();
   const visited = new Set<string>();
   const readSource = (filePath: string): string | undefined => {
     if (context.readFile) {
@@ -313,8 +461,8 @@ function collectMacroKeys(
     for (const tok of scanned) {
       if (tok.kind !== 'directive') continue;
       if (/^#define\b/.test(tok.raw)) {
-        const key = parseDefineKey(tok.raw);
-        if (key) keys.add(key);
+        const define = parseDefineDirective(tok.raw);
+        if (define) macros.set(define.key, define.body);
       } else if (/^#include\b/.test(tok.raw)) {
         const m = /^#include\s+"((?:\\.|[^"\\])*)"/.exec(tok.raw.replace(/\r$/, ''));
         if (!m) continue;
@@ -329,44 +477,198 @@ function collectMacroKeys(
     }
   };
   visit(source, context.filePath, rootTokens);
-  return keys;
+  return macros;
 }
 
-function collectProtectedMacroTokens(
+function isCodeToken(tok: ExclToken): boolean {
+  return tok.kind !== 'lineComment' && tok.kind !== 'blockComment' && tok.kind !== 'directive';
+}
+
+function matchMacroAt(
+  tokens: ExclToken[],
+  startIdx: number,
+  macros: Map<string, string>,
+): { endIdx: number; key: string } | null {
+  let concat = '';
+  let matched: { endIdx: number; key: string } | null = null;
+  let prevEnd = -1;
+  for (let j = startIdx; j < tokens.length; j++) {
+    const tok = tokens[j];
+    if (!isCodeToken(tok)) break;
+    if (j > startIdx && prevEnd !== tok.start) break;
+    concat += tok.raw;
+    if (concat.length > 256) break;
+    if (macros.has(concat)) matched = { endIdx: j, key: concat };
+    prevEnd = tok.end;
+  }
+  return matched;
+}
+
+function replaceFirstMacro(text: string, macros: Map<string, string>): string | undefined {
+  const tokens = scanExclTokens(text);
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isCodeToken(tokens[i])) continue;
+    const match = matchMacroAt(tokens, i, macros);
+    if (!match) continue;
+    const body = macros.get(match.key)!;
+    return text.slice(0, tokens[i].start) + body + text.slice(tokens[match.endIdx].end);
+  }
+  return undefined;
+}
+
+function expandMacroText(text: string, macros: Map<string, string>, maxDepth = 32): string {
+  let cur = text;
+  const seen = new Set<string>([cur]);
+  for (let depth = 0; depth < maxDepth; depth++) {
+    const next = replaceFirstMacro(cur, macros);
+    if (next === undefined || next === cur || next.length > 4096 || seen.has(next)) return cur;
+    seen.add(next);
+    cur = next;
+  }
+  return cur;
+}
+
+type SemanticKind = 'newline' | 'pipe' | null;
+
+function classifyMacroSemantic(body: string, macros: Map<string, string>): SemanticKind {
+  const expanded = expandMacroText(body, macros);
+  const toks = scanExclTokens(expanded).filter(isCodeToken);
+  if (toks.length === 1 && toks[0].kind === 'punct' && toks[0].raw === '|') return 'pipe';
+  if (toks.length === 1 && toks[0].kind === 'ident' && toks[0].raw === 'newline') return 'newline';
+  if (
+    toks.length === 3 &&
+    toks[0].kind === 'ident' &&
+    toks[0].raw === 'line' &&
+    toks[1].raw === '(' &&
+    toks[2].raw === ')' &&
+    toks[0].end === toks[1].start &&
+    toks[1].end === toks[2].start
+  ) {
+    return 'newline';
+  }
+  return null;
+}
+
+interface SemanticGroup {
+  start: number;
+  end: number;
+}
+
+interface ExclSemanticInfo {
+  protectedIdx: Set<number>;
+  macroMatches: Map<number, { endIdx: number; key: string }>;
+  newlineGroups: SemanticGroup[];
+  pipeGroups: SemanticGroup[];
+  newlineStartIdx: Map<number, SemanticGroup>;
+  pipeStartIdx: Map<number, SemanticGroup>;
+}
+
+function analyzeExclSemantics(
   tokens: ExclToken[],
   source: string,
   context: FormatContext,
-): Set<number> {
-  const keys = collectMacroKeys(source, context, tokens);
+): ExclSemanticInfo {
+  const macros = collectMacroDefinitions(source, context, tokens);
   const protectedIdx = new Set<number>();
-  if (keys.size === 0) return protectedIdx;
+  const macroMatches = new Map<number, { endIdx: number; key: string }>();
+  const newlineGroups: SemanticGroup[] = [];
+  const pipeGroups: SemanticGroup[] = [];
+  const newlineStartIdx = new Map<number, SemanticGroup>();
+  const pipeStartIdx = new Map<number, SemanticGroup>();
+
   const codeIndexes: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (tok.kind === 'lineComment' || tok.kind === 'blockComment' || tok.kind === 'directive') continue;
-    codeIndexes.push(i);
+    if (isCodeToken(tokens[i])) codeIndexes.push(i);
   }
+
+  // Match macro keys first so macro occurrences are never re-classified as plain tokens.
   let k = 0;
   while (k < codeIndexes.length) {
-    const first = tokens[codeIndexes[k]];
-    let matchedCount = keys.has(first.raw) ? 1 : 0;
-    let concat = first.raw;
-    for (let j = k + 1; j < codeIndexes.length; j++) {
-      const prev = tokens[codeIndexes[j - 1]];
-      const cur = tokens[codeIndexes[j]];
-      if (prev.end !== cur.start) break;
-      concat += cur.raw;
-      if (concat.length > 256) break;
-      if (keys.has(concat)) matchedCount = j - k + 1;
-    }
-    if (matchedCount > 0) {
-      for (let p = k; p < k + matchedCount; p++) protectedIdx.add(codeIndexes[p]);
-      k += matchedCount;
+    const tokenIdx = codeIndexes[k];
+    const match = macros.size > 0 ? matchMacroAt(tokens, tokenIdx, macros) : null;
+    if (match) {
+      macroMatches.set(tokenIdx, match);
+      let consumed = 0;
+      for (let p = tokenIdx; p <= match.endIdx; p++) {
+        if (isCodeToken(tokens[p])) {
+          protectedIdx.add(p);
+          consumed++;
+        }
+      }
+      const kind = classifyMacroSemantic(macros.get(match.key)!, macros);
+      if (kind === 'newline') {
+        const group = { start: tokenIdx, end: match.endIdx };
+        newlineGroups.push(group);
+        newlineStartIdx.set(group.start, group);
+      } else if (kind === 'pipe') {
+        const group = { start: tokenIdx, end: match.endIdx };
+        pipeGroups.push(group);
+        pipeStartIdx.set(group.start, group);
+      }
+      k += Math.max(1, consumed);
     } else {
       k++;
     }
   }
-  return protectedIdx;
+
+  const isBareNewlineEligible = (idx: number): boolean => {
+    const tok = tokens[idx];
+    if (tok.kind !== 'ident' || tok.raw !== 'newline' || protectedIdx.has(idx)) return false;
+    const prev = tokens[idx - 1];
+    if (prev && prev.end === tok.start && prev.raw === '.') return false;
+    const next = tokens[idx + 1];
+    if (next && next.start === tok.end && (next.raw === '=' || next.raw === ':=' || next.raw === ':' || next.raw === '(')) {
+      return false;
+    }
+    return true;
+  };
+
+  // Classify literal `line()`, `newline` word, and `|` tokens.
+  for (let ci = 0; ci < codeIndexes.length; ci++) {
+    const idx = codeIndexes[ci];
+    if (protectedIdx.has(idx)) continue;
+    const tok = tokens[idx];
+    if (tok.raw === 'line' && tok.kind === 'ident') {
+      const t1 = tokens[idx + 1];
+      const t2 = tokens[idx + 2];
+      if (
+        t1 && t2 &&
+        t1.raw === '(' && t2.raw === ')' &&
+        tok.end === t1.start && t1.end === t2.start &&
+        !protectedIdx.has(idx + 1) && !protectedIdx.has(idx + 2)
+      ) {
+        const group = { start: idx, end: idx + 2 };
+        newlineGroups.push(group);
+        newlineStartIdx.set(group.start, group);
+        protectedIdx.add(idx);
+        protectedIdx.add(idx + 1);
+        protectedIdx.add(idx + 2);
+        continue;
+      }
+    }
+    if (tok.kind === 'punct' && tok.raw === '|') {
+      const group = { start: idx, end: idx };
+      pipeGroups.push(group);
+      pipeStartIdx.set(group.start, group);
+      continue;
+    }
+    if (isBareNewlineEligible(idx)) {
+      const group = { start: idx, end: idx };
+      newlineGroups.push(group);
+      newlineStartIdx.set(group.start, group);
+    }
+  }
+
+  newlineGroups.sort((a, b) => a.start - b.start);
+  pipeGroups.sort((a, b) => a.start - b.start);
+  return {
+    protectedIdx,
+    macroMatches,
+    newlineGroups,
+    pipeGroups,
+    newlineStartIdx,
+    pipeStartIdx,
+  };
 }
 
 function findFnParenOpen(tokens: ExclToken[], openParenIdx: number): boolean {
@@ -403,6 +705,117 @@ const EXCL_OPEN_FOR_CLOSE: Record<string, '(' | '[' | '{'> = {
   '}': '{',
 };
 
+function prevCodeTokenIndex(tokens: ExclToken[], from: number): number {
+  for (let i = from; i >= 0; i--) {
+    if (isCodeToken(tokens[i])) return i;
+  }
+  return -1;
+}
+
+function isObjectOpenToken(
+  tokens: ExclToken[],
+  idx: number,
+  stack: Array<{ raw: '(' | '[' | '{'; idx: number }>,
+): boolean {
+  const p = prevCodeTokenIndex(tokens, idx - 1);
+  if (p < 0) return false;
+  const prev = tokens[p];
+  if (prev.raw === '(') return !findFnParenOpen(tokens, p);
+  if (prev.raw === ')' || prev.raw === 'fn') return false;
+  const top = stack.length > 0 ? stack[stack.length - 1] : null;
+  if (top && top.raw === '(' && findFnParenOpen(tokens, top.idx)) {
+    return (
+      prev.raw === ':' ||
+      prev.raw === ':=' ||
+      prev.raw === '=' ||
+      prev.raw === '[' ||
+      prev.raw === '<' ||
+      prev.raw === ','
+    );
+  }
+  return (
+    prev.raw === '=' ||
+    prev.raw === ':=' ||
+    prev.raw === ':' ||
+    prev.raw === '[' ||
+    prev.raw === '<' ||
+    prev.raw === ',' ||
+    prev.raw === '}' ||
+    prev.raw === ']'
+  );
+}
+
+interface ExclStructureInfo {
+  matchingClose: Map<number, number>;
+  objectOpens: Set<number>;
+  declarationStarts: Set<number>;
+}
+
+function analyzeExclStructure(tokens: ExclToken[]): ExclStructureInfo {
+  const matchingClose = new Map<number, number>();
+  const objectOpens = new Set<number>();
+  const declarationStarts = new Set<number>();
+  const stack: Array<{ raw: '(' | '[' | '{'; idx: number }> = [];
+  const isOpen = (raw: string): raw is '(' | '[' | '{' => raw === '(' || raw === '[' || raw === '{';
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!isCodeToken(tok)) continue;
+    const raw = tok.raw;
+
+    if (stack.length === 0 && (i === 0 || tok.newlinesBefore > 0) && tok.kind === 'ident') {
+      const local: string[] = [];
+      for (let j = i; j < tokens.length; j++) {
+        const t = tokens[j];
+        if (t.kind === 'directive') break;
+        if (!isCodeToken(t)) continue;
+        if (j > i && t.newlinesBefore > 0) break;
+        if (t.raw === ')' || t.raw === ']' || t.raw === '}') {
+          if (local.length > 0) local.pop();
+        } else if (isOpen(t.raw)) {
+          local.push(t.raw);
+        } else if (local.length === 0 && (t.raw === '=' || t.raw === ':=')) {
+          declarationStarts.add(i);
+          break;
+        }
+      }
+    }
+
+    if (isOpen(raw)) {
+      if (raw === '{' && isObjectOpenToken(tokens, i, stack)) objectOpens.add(i);
+      stack.push({ raw, idx: i });
+    } else if (raw === ')' || raw === ']' || raw === '}') {
+      const need = EXCL_OPEN_FOR_CLOSE[raw];
+      for (let s = stack.length - 1; s >= 0; s--) {
+        if (stack[s].raw === need) {
+          matchingClose.set(stack[s].idx, i);
+          stack.splice(s, 1);
+          break;
+        }
+      }
+    }
+  }
+  return { matchingClose, objectOpens, declarationStarts };
+}
+
+function estimateContainerFlatWidth(
+  tokens: ExclToken[],
+  openIdx: number,
+  closeIdx: number,
+  opts: ResolvedFormatOptions,
+): number {
+  let width = 0;
+  let hasPrev = false;
+  for (let i = openIdx; i <= closeIdx; i++) {
+    const tok = tokens[i];
+    if (!isCodeToken(tok)) continue;
+    if (hasPrev && tok.whitespaceBefore) width += 1;
+    width += visualWidth(tokFirstLine(tok.raw), opts);
+    hasPrev = true;
+  }
+  return width;
+}
+
 interface ExclFrame {
   kind: '(' | '[' | '{';
   /** Indentation level of the line on which the opener was emitted. */
@@ -411,6 +824,21 @@ interface ExclFrame {
   indent: number;
   /** Whether a newline / wrap occurred directly inside this frame. */
   broken: boolean;
+  /** Object literal frame (vs block/call). */
+  object: boolean;
+  /** wrapMode=onePerLine applies inside this frame. */
+  forceOnePerLine: boolean;
+}
+
+function nextCodeTokenIndex(tokens: ExclToken[], from: number): number {
+  for (let i = from; i < tokens.length; i++) {
+    if (isCodeToken(tokens[i])) return i;
+  }
+  return -1;
+}
+
+function isCloserRaw(raw: string): boolean {
+  return raw === ')' || raw === ']' || raw === '}';
 }
 
 function formatExclSource(
@@ -422,7 +850,9 @@ function formatExclSource(
   const tokens = scanExclTokens(source);
   if (tokens.length === 0) return '';
 
-  const protectedIdx = collectProtectedMacroTokens(tokens, source, context);
+  const semantic = analyzeExclSemantics(tokens, source, context);
+  const protectedIdx = semantic.protectedIdx;
+  const structure = analyzeExclStructure(tokens);
   const arrowDash = new Set<number>();
   const arrowGt = new Set<number>();
   for (let i = 0; i + 1 < tokens.length; i++) {
@@ -434,14 +864,61 @@ function formatExclSource(
     }
   }
 
+  // Precompute semantic newline / `|` layout: `line()`/`newline` followed by `|`
+  // (including macro expansions) becomes an indented continuation line.
+  const forcedBreakKind = new Map<number, 'newline' | 'pipe' | 'object' | 'onePerLine'>();
+  const pipeIndentStarts = new Set<number>();
+  const suppressBreakBefore = new Set<number>();
+
+  for (const group of semantic.newlineGroups) {
+    const nextIdx = nextCodeTokenIndex(tokens, group.end + 1);
+    if (nextIdx < 0) continue;
+    const nextPipe = semantic.pipeStartIdx.get(nextIdx);
+    if (nextPipe && opts.linePipeIndent) {
+      pipeIndentStarts.add(nextIdx);
+      if (tokens[nextIdx].newlinesBefore === 0) {
+        forcedBreakKind.set(nextIdx, 'pipe');
+      }
+      const afterPipeIdx = nextPipe.end + 1;
+      const afterPipe = tokens[afterPipeIdx];
+      if (
+        afterPipe &&
+        isCodeToken(afterPipe) &&
+        afterPipe.newlinesBefore === 1 &&
+        !semantic.newlineStartIdx.has(afterPipeIdx)
+      ) {
+        suppressBreakBefore.add(afterPipeIdx);
+      }
+    } else if (opts.breakAfterNewline) {
+      let t = group.end + 1;
+      // Keep a same-line comment attached to the newline-producing token; the
+      // comment itself forces the following line break.
+      if (t < tokens.length && tokens[t].kind === 'lineComment' && tokens[t].newlinesBefore === 0) {
+        continue;
+      }
+      while (t < tokens.length && tokens[t].kind === 'blockComment' && tokens[t].newlinesBefore === 0) t++;
+      if (
+        t < tokens.length &&
+        isCodeToken(tokens[t]) &&
+        tokens[t].newlinesBefore === 0 &&
+        !isCloserRaw(tokens[t].raw)
+      ) {
+        forcedBreakKind.set(t, 'newline');
+      }
+    }
+  }
+
   const out: string[] = [];
   let cur = '';
   let pendingIndent = 0;
+  let pendingExtraCols = 0;
   let curIndentLevel = 0;
+  let curExtraCols = 0;
   let lineHasContent = false;
   let prev: ExclToken | null = null;
   let prevIdx = -1;
   let angleDepth = 0;
+  let seenTopLevelDeclaration = false;
   const frames: ExclFrame[] = [];
 
   const finishLine = () => {
@@ -462,7 +939,7 @@ function formatExclSource(
     const cProtected = protectedIdx.has(idx);
 
     if (tok.kind === 'directive' || p.kind === 'directive') return '';
-    if (tok.kind === 'lineComment') return ' ';
+    if (tok.kind === 'lineComment') return ' '.repeat(opts.spaceBeforeLineComment);
     if (p.kind === 'lineComment') return '';
     if (tok.kind === 'blockComment') {
       if (pRaw === '(' || pRaw === '[') return '';
@@ -482,14 +959,21 @@ function formatExclSource(
     if (pProtected || cProtected) return tok.whitespaceBefore ? ' ' : '';
 
     if (cRaw === ')') return '';
-    if (cRaw === ']') return '';
+    if (cRaw === ']') {
+      if (pRaw === '[') return '';
+      return opts.spaceInsideBrackets ? ' ' : '';
+    }
     if (cRaw === '}') {
       if (pRaw === '{') return '';
       return opts.spaceInsideBraces ? ' ' : '';
     }
     if (cRaw === ',') return '';
     if (pRaw === ',') return ' ';
-    if (pRaw === '(' || pRaw === '[') return '';
+    if (pRaw === '(') return '';
+    if (pRaw === '[') {
+      if (cRaw === ']') return '';
+      return opts.spaceInsideBrackets ? ' ' : '';
+    }
     if (pRaw === '{') {
       if (cRaw === '}') return '';
       return opts.spaceInsideBraces ? ' ' : '';
@@ -532,7 +1016,7 @@ function formatExclSource(
   for (let idx = 0; idx < tokens.length; idx++) {
     const tok = tokens[idx];
     const raw = tok.raw;
-    const isCloser = raw === ')' || raw === ']' || raw === '}';
+    const isCloser = isCloserRaw(raw);
     const closerKind = isCloser ? EXCL_OPEN_FOR_CLOSE[raw] : null;
     let frameIdx = -1;
     if (closerKind) {
@@ -544,42 +1028,104 @@ function formatExclSource(
       }
     }
     const closerFrame = frameIdx >= 0 ? frames[frameIdx] : null;
+    const forcedKind = forcedBreakKind.get(idx);
 
     let wantBreak =
       idx > 0 &&
       (tok.newlinesBefore > 0 || prev?.kind === 'lineComment' || prev?.kind === 'directive');
+
     if (idx > 0 && tok.kind === 'directive' && lineHasContent) wantBreak = true;
-    let closerOwnLine = false;
-    if (isCloser && closerFrame && closerFrame.broken && lineHasContent) {
-      wantBreak = true;
-      closerOwnLine = true;
+    if (suppressBreakBefore.has(idx) && tok.newlinesBefore === 1 && prev?.kind !== 'lineComment') {
+      wantBreak = false;
     }
 
-    let justBroke = false;
+    const topFrameBefore = frames.length > 0 ? frames[frames.length - 1] : null;
+    if (
+      opts.objectWrap === 'never' &&
+      topFrameBefore &&
+      topFrameBefore.object &&
+      !topFrameBefore.forceOnePerLine &&
+      wantBreak &&
+      tok.newlinesBefore > 0 &&
+      tok.kind !== 'lineComment' &&
+      tok.kind !== 'blockComment' &&
+      tok.kind !== 'directive' &&
+      prev?.kind !== 'lineComment' &&
+      prev?.kind !== 'directive'
+    ) {
+      wantBreak = false;
+    }
+
+    let insertedBreak = false;
+    if (forcedKind && lineHasContent) {
+      wantBreak = true;
+      insertedBreak = true;
+    }
+    if (
+      topFrameBefore &&
+      topFrameBefore.forceOnePerLine &&
+      lineHasContent &&
+      !isCloser &&
+      tok.kind !== 'lineComment' &&
+      tok.kind !== 'blockComment' &&
+      tok.kind !== 'directive' &&
+      tok.whitespaceBefore
+    ) {
+      if (tok.newlinesBefore === 0) insertedBreak = true;
+      wantBreak = true;
+    }
+
+    let closerOwnLine = false;
+    if (isCloser && closerFrame && lineHasContent) {
+      if (!opts.closingBracketOnOwnLine && prev?.kind !== 'lineComment' && !forcedKind) {
+        wantBreak = false;
+      } else if (opts.closingBracketOnOwnLine && closerFrame.broken) {
+        wantBreak = true;
+        closerOwnLine = true;
+      }
+    }
+
     if (wantBreak) {
-      const blankCount =
+      let blankCount =
         !closerOwnLine && tok.newlinesBefore > 1
           ? Math.min(opts.maxBlankLines, tok.newlinesBefore - 1)
           : 0;
-      const breakIndent =
-        isCloser && closerFrame
-          ? closerFrame.openerLineIndent
-          : topIndent();
+      if (insertedBreak) blankCount = 0;
+      if (prev?.kind === 'directive' && tok.kind !== 'directive') {
+        blankCount = opts.blankLinesAfterDirectives;
+      }
+      if (
+        opts.blankLinesBetweenDeclarations > 0 &&
+        structure.declarationStarts.has(idx) &&
+        seenTopLevelDeclaration &&
+        !insertedBreak
+      ) {
+        blankCount = Math.max(blankCount, opts.blankLinesBetweenDeclarations);
+      }
+
+      const continuationBreak =
+        (forcedKind === 'pipe' || pipeIndentStarts.has(idx)) && opts.linePipeIndent;
+      const breakIndent = isCloser && closerFrame ? closerFrame.openerLineIndent : topIndent();
+      const breakExtra = isCloser && closerFrame
+        ? 0
+        : continuationBreak
+          ? opts.continuationIndentSize
+          : 0;
       if (frames.length > 0) frames[frames.length - 1].broken = true;
       finishLine();
       for (let b = 0; b < blankCount; b++) out.push('');
       pendingIndent = breakIndent;
+      pendingExtraCols = breakExtra;
       curIndentLevel = breakIndent;
-      justBroke = true;
+      curExtraCols = breakExtra;
     }
 
     if (isCloser && frameIdx >= 0) frames.splice(frameIdx, 1);
 
-    const sep = lineHasContent && !justBroke ? separator(tok, idx) : '';
+    const sep = lineHasContent ? separator(tok, idx) : '';
     if (
       lineHasContent &&
       sep === ' ' &&
-      !justBroke &&
       !isCloser &&
       raw !== '{' &&
       frames.length > 0 &&
@@ -590,11 +1136,13 @@ function formatExclSource(
     ) {
       let wrapIndent = topIndent();
       if (isCloser && closerFrame) wrapIndent = closerFrame.openerLineIndent;
+      const wrapExtra = frames.length === 0 ? opts.continuationIndentSize : 0;
       if (frames.length > 0) frames[frames.length - 1].broken = true;
       finishLine();
       pendingIndent = wrapIndent;
+      pendingExtraCols = wrapExtra;
       curIndentLevel = wrapIndent;
-      justBroke = true;
+      curExtraCols = wrapExtra;
     }
 
     let tokenRaw = raw;
@@ -603,10 +1151,11 @@ function formatExclSource(
     }
 
     const beforeContent = lineHasContent;
-    const useSep = beforeContent && !justBroke ? separator(tok, idx) : '';
+    const useSep = beforeContent ? separator(tok, idx) : '';
     if (!lineHasContent) {
-      cur = indentText(pendingIndent, opts) + tokFirstLine(tokenRaw);
+      cur = indentWithExtra(pendingIndent, pendingExtraCols, opts) + tokFirstLine(tokenRaw);
       curIndentLevel = pendingIndent;
+      curExtraCols = pendingExtraCols;
       lineHasContent = true;
     } else {
       cur += useSep + tokFirstLine(tokenRaw);
@@ -615,7 +1164,7 @@ function formatExclSource(
     // Block comments may span multiple lines; keep their interior text verbatim.
     if (tokenRaw.includes('\n')) {
       const parts = tokenRaw.split('\n').map((part) => part.replace(/\r$/g, ''));
-      cur = (beforeContent ? cur.slice(0, cur.length - parts[0].length) : indentText(curIndentLevel, opts)) + parts[0];
+      cur = (beforeContent ? cur.slice(0, cur.length - parts[0].length) : indentWithExtra(curIndentLevel, curExtraCols, opts)) + parts[0];
       for (let p = 1; p < parts.length; p++) {
         out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
         cur = parts[p];
@@ -625,24 +1174,60 @@ function formatExclSource(
 
     if (raw === '(' || raw === '[' || raw === '{') {
       const top = frames.length > 0 ? frames[frames.length - 1].indent : 0;
+      let frame: ExclFrame;
       if (raw === '(') {
         const isFnParen = findFnParenOpen(tokens, idx);
-        frames.push({
+        frame = {
           kind: '(',
           openerLineIndent: curIndentLevel,
           indent: isFnParen ? top : top + 1,
           broken: false,
-        });
+          object: false,
+          forceOnePerLine: false,
+        };
       } else if (raw === '[') {
-        frames.push({ kind: '[', openerLineIndent: curIndentLevel, indent: top + 1, broken: false });
+        frame = {
+          kind: '[',
+          openerLineIndent: curIndentLevel,
+          indent: top + 1,
+          broken: false,
+          object: false,
+          forceOnePerLine: false,
+        };
       } else {
-        frames.push({
+        const isObject = structure.objectOpens.has(idx);
+        frame = {
           kind: '{',
           openerLineIndent: curIndentLevel,
           indent: curIndentLevel + 1,
           broken: false,
-        });
+          object: isObject,
+          forceOnePerLine: false,
+        };
       }
+      const closeIdx = structure.matchingClose.get(idx);
+      const hasInner = closeIdx !== undefined && closeIdx > idx + 1;
+      if (raw === '{' && frame.object && opts.objectWrap === 'always' && hasInner) {
+        frame.broken = true;
+        frame.forceOnePerLine = true;
+        if (!forcedBreakKind.has(idx + 1)) forcedBreakKind.set(idx + 1, 'object');
+      }
+      if (
+        opts.wrapMode === 'onePerLine' &&
+        opts.printWidth > 0 &&
+        hasInner &&
+        closeIdx !== undefined &&
+        (raw !== '{' || frame.object)
+      ) {
+        const est = estimateContainerFlatWidth(tokens, idx, closeIdx, opts);
+        const existing = visualWidth(cur, opts) - visualWidth(tokFirstLine(raw), opts);
+        if (existing + est > opts.printWidth) {
+          frame.forceOnePerLine = true;
+          frame.broken = true;
+          if (!forcedBreakKind.has(idx + 1)) forcedBreakKind.set(idx + 1, 'onePerLine');
+        }
+      }
+      frames.push(frame);
     }
 
     if (raw === '<' && !protectedIdx.has(idx)) {
@@ -651,12 +1236,13 @@ function formatExclSource(
       angleDepth--;
     }
 
+    if (structure.declarationStarts.has(idx)) seenTopLevelDeclaration = true;
     prev = tok;
     prevIdx = idx;
   }
 
   if (lineHasContent || cur.trim() !== '') finishLine();
-  return normalizeOutputLines(out, opts);
+  return normalizeOutputLines(out, opts, source);
 }
 
 function tokFirstLine(raw: string): string {
@@ -827,23 +1413,65 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
     return value;
   };
 
-  const renderNodeLines = (node: XclNode, indentLevel: number): string[] => {
+  const renderNodeLines = (node: XclNode, indentCols: number): string[] => {
     const flat = flatOf(node);
     if (node.kind === 'atom' || opts.printWidth <= 0) return [flat];
-    if (visualWidth(indentText(indentLevel, opts) + flat, opts) <= opts.printWidth) return [flat];
-    return renderMultiline(node, indentLevel);
+    if (visualWidth(renderIndentColumns(indentCols, opts) + flat, opts) <= opts.printWidth) return [flat];
+    return renderMultiline(node, indentCols);
   };
 
-  const renderMultiline = (node: XclNode, indentLevel: number): string[] => {
+  const renderMultiline = (node: XclNode, indentCols: number): string[] => {
     if (node.kind === 'atom') return [node.raw];
     if (node.args.length === 0) return [flatOf(node)];
+    const argCols = indentCols + opts.indentSize;
+    const argIndent = renderIndentColumns(argCols, opts);
     const lines: string[] = [`${node.name}(`];
-    for (const arg of node.args) {
-      const childLines = renderNodeLines(arg, indentLevel + 1);
-      lines.push(indentText(indentLevel + 1, opts) + childLines[0]);
+    const pushChild = (arg: XclNode) => {
+      const childLines = renderNodeLines(arg, argCols);
+      lines.push(argIndent + childLines[0]);
       for (let k = 1; k < childLines.length; k++) lines.push(childLines[k]);
+    };
+
+    if (opts.wrapMode === 'onePerLine') {
+      for (const arg of node.args) pushChild(arg);
+    } else {
+      const argBudget = opts.printWidth > 0 ? opts.printWidth - argCols : Infinity;
+      let curLine = argIndent;
+      let hasArg = false;
+      const flushArgs = () => {
+        if (!hasArg) return;
+        lines.push(curLine);
+        curLine = argIndent;
+        hasArg = false;
+      };
+      for (const arg of node.args) {
+        const flat = flatOf(arg);
+        const flatWidth = visualWidth(flat, opts);
+        if (arg.kind === 'call' && opts.printWidth > 0 && flatWidth > argBudget) {
+          flushArgs();
+          const childLines = renderNodeLines(arg, argCols);
+          lines.push(argIndent + childLines[0]);
+          for (let k = 1; k < childLines.length; k++) lines.push(childLines[k]);
+          continue;
+        }
+        if (
+          hasArg &&
+          opts.printWidth > 0 &&
+          visualWidth(curLine, opts) + 1 + flatWidth > opts.printWidth
+        ) {
+          flushArgs();
+        }
+        curLine += (hasArg ? ' ' : '') + flat;
+        hasArg = true;
+      }
+      flushArgs();
     }
-    lines.push(indentText(indentLevel, opts) + ')');
+
+    if (opts.closingBracketOnOwnLine) {
+      lines.push(renderIndentColumns(indentCols, opts) + ')');
+    } else if (lines.length > 0) {
+      lines[lines.length - 1] += ')';
+    }
     return lines;
   };
 
@@ -852,6 +1480,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
   let hasContent = false;
   let continuation = false;
   let lastWasLine = false;
+  let pendingPipe = false;
 
   const flushLine = () => {
     const line = cur.replace(/[ \t]+$/g, '');
@@ -868,12 +1497,19 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
 
   for (let i = 0; i < tops.length; i++) {
     const { node, leadingNewlines } = tops[i];
+    const blankNode = node.kind === 'atom' && node.raw === '|';
+    let pipeContinuation = false;
+    if (pendingPipe) {
+      if (blankNode) pipeContinuation = true;
+      pendingPipe = false;
+    }
 
-    if (isXclLineCall(node)) {
-      const token = 'line()';
+    const bareNewline = node.kind === 'atom' && node.raw === 'newline';
+    if (isXclLineCall(node) || bareNewline) {
+      const token = bareNewline ? 'newline' : 'line()';
       if (!hasContent) {
-        const level = continuation ? 1 : 0;
-        cur = indentText(level, opts) + token;
+        const baseCols = continuation ? opts.continuationIndentSize : 0;
+        cur = renderIndentColumns(baseCols, opts) + token;
         hasContent = true;
       } else if (
         opts.printWidth > 0 &&
@@ -881,25 +1517,36 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
       ) {
         flushLine();
         continuation = true;
-        cur = indentText(1, opts) + token;
+        cur = renderIndentColumns(opts.continuationIndentSize, opts) + token;
         hasContent = true;
       } else {
         cur += ' ' + token;
       }
-      flushLine();
-      lastWasLine = true;
+      const nextNode = tops[i + 1]?.node;
+      const nextIsBlank = nextNode !== undefined && nextNode.kind === 'atom' && nextNode.raw === '|';
+      const shouldBreak = opts.breakAfterNewline || (opts.linePipeIndent && nextIsBlank);
+      if (shouldBreak) {
+        flushLine();
+        lastWasLine = true;
+        pendingPipe = opts.linePipeIndent && nextIsBlank;
+      } else {
+        pendingPipe = false;
+      }
       continue;
     }
 
     if (
       !hasContent &&
       !continuation &&
+      !pipeContinuation &&
       out.length > 0 &&
       leadingNewlines > 1 &&
       !lastWasLine
     ) {
       pushBlankLines(Math.min(1, leadingNewlines - 1));
     }
+
+    if (pipeContinuation) continuation = true;
 
     const flat = flatOf(node);
     const flatWidth = visualWidth(flat, opts);
@@ -917,14 +1564,14 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
       }
     }
 
-    const level = continuation ? 1 : 0;
-    const indentWidth = visualWidth(indentText(level, opts), opts);
+    const baseCols = continuation ? opts.continuationIndentSize : 0;
+    const indentWidth = visualWidth(renderIndentColumns(baseCols, opts), opts);
     const available = opts.printWidth > 0 ? opts.printWidth - indentWidth : Infinity;
 
     if (node.kind === 'call' && opts.printWidth > 0 && flatWidth > available) {
-      const renderedLines = renderMultiline(node, level);
+      const renderedLines = renderMultiline(node, baseCols);
       const first = renderedLines[0] ?? flat;
-      cur = indentText(level, opts) + first;
+      cur = renderIndentColumns(baseCols, opts) + first;
       hasContent = true;
       if (renderedLines.length > 1) {
         for (let k = 0; k < renderedLines.length - 1; k++) {
@@ -936,12 +1583,12 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
       continue;
     }
 
-    cur = indentText(level, opts) + flat;
+    cur = renderIndentColumns(baseCols, opts) + flat;
     hasContent = true;
   }
 
   if (hasContent) flushLine();
-  return normalizeOutputLines(out, opts);
+  return normalizeOutputLines(out, opts, source);
 }
 
 /* ================================================================== *

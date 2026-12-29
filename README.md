@@ -42,7 +42,7 @@ node --test tests/*.test.ts
 
 输入为 `-` 时从 stdin 读取。
 
-`format` 的配置来自仓库级 `.exclfmt.json`：从输入文件所在目录（stdin 用当前目录）向上查找最近的配置文件，也可用 `--config FILE` 指定；支持可选键 `indentSize`（默认 4，1..16）、`useTabs`（默认 false）、`printWidth`（默认 100，0 不折行）、`spaceInsideBraces`（默认 true）、`finalNewline`（默认 true）、`trimTrailingWhitespace`（默认 true）、`maxBlankLines`（默认 1，0 删除空行）；命令行不提供这些风格开关。默认写 stdout，`-o FILE` 写文件，`--write` / `-w` 原地覆盖。格式化先校验 XCL 语法，只把 `line()` 当作语义换行：合并多余空白，超宽时把结构调用参数逐行缩进展开，闭合 `)` 对齐调用缩进。
+`format` 的配置来自仓库级 `.exclfmt.json`：从输入文件所在目录（stdin 用当前目录）向上查找最近的配置文件，也可用 `--config FILE` 指定；支持可选键 `indentSize`（默认 4，1..16）、`useTabs`（默认 false）、`printWidth`（默认 100，0 不折行）、`spaceInsideBraces`（默认 true）、`finalNewline`（默认 true）、`trimTrailingWhitespace`（默认 true）、`maxBlankLines`（默认 1，0 删除空行）、`linePipeIndent`（默认 true）、`breakAfterNewline`（默认 true）、`continuationIndentSize`（默认跟随 `indentSize`，0..16）、`lineEnding`（`lf` / `crlf` / `preserve`，默认 `lf`）、`wrapMode`（`fill` / `onePerLine`，默认 `fill`）、`spaceInsideBrackets`（默认 false）、`closingBracketOnOwnLine`（默认 true）、`objectWrap`（`preserve` / `always` / `never`，默认 `preserve`）、`blankLinesAfterDirectives`（默认 0，0..3）、`blankLinesBetweenDeclarations`（默认 0，0..3）、`alignTrailingComments`（默认 false）、`spaceBeforeLineComment`（默认 1，1..4）；命令行不提供这些风格开关。默认写 stdout，`-o FILE` 写文件，`--write` / `-w` 原地覆盖。格式化先校验 XCL 语法，把 `line()` 与名为 `newline` 的 word 都当作语义换行：合并多余空白，语义换行后接 `|` 时默认按 `continuationIndentSize` 缩进到下一行，超宽时按 `wrapMode` 展开结构调用参数，闭合 `)` 依 `closingBracketOnOwnLine` 对齐或收回行尾。
 
 ## XCL 语法（与 linyun-xing-wiki 渲染器一致）
 
