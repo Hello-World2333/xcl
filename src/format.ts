@@ -16,20 +16,10 @@
 export type FormatLanguage = 'excl' | 'xcl';
 
 export interface FormatOptions {
-  /** Spaces per indentation level (default 4). Also used as tab width for line-width measurement. */
+  /** Spaces per indentation level (default 4). */
   indentSize?: number;
-  /** Indent with tabs instead of spaces (default false). */
-  useTabs?: boolean;
   /** Preferred maximum line width; 0 disables wrapping (default 100). */
   printWidth?: number;
-  /** Pad single-line `{ ... }` braces with a space (EXCL default true). */
-  spaceInsideBraces?: boolean;
-  /** End non-empty output with a newline (default true). */
-  finalNewline?: boolean;
-  /** Trim trailing whitespace on output lines (default true). */
-  trimTrailingWhitespace?: boolean;
-  /** Maximum consecutive blank lines preserved inside a file (default 1; 0 removes blank lines). */
-  maxBlankLines?: number;
 }
 
 export interface FormatResult {
@@ -39,12 +29,7 @@ export interface FormatResult {
 
 interface ResolvedFormatOptions {
   indentSize: number;
-  useTabs: boolean;
   printWidth: number;
-  spaceInsideBraces: boolean;
-  finalNewline: boolean;
-  trimTrailingWhitespace: boolean;
-  maxBlankLines: number;
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -55,18 +40,13 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
 function resolveOptions(options: FormatOptions = {}): ResolvedFormatOptions {
   return {
     indentSize: clampInt(options.indentSize, 4, 1, 16),
-    useTabs: options.useTabs === true,
     printWidth: options.printWidth === undefined ? 100 : clampInt(options.printWidth, 100, 0, 10000),
-    spaceInsideBraces: options.spaceInsideBraces !== false,
-    finalNewline: options.finalNewline !== false,
-    trimTrailingWhitespace: options.trimTrailingWhitespace !== false,
-    maxBlankLines: clampInt(options.maxBlankLines, 1, 0, 20),
   };
 }
 
 function indentText(level: number, opts: ResolvedFormatOptions): string {
   if (level <= 0) return '';
-  return opts.useTabs ? '\t'.repeat(level) : ' '.repeat(level * opts.indentSize);
+  return ' '.repeat(level * opts.indentSize);
 }
 
 function visualWidth(text: string, opts: ResolvedFormatOptions): number {
@@ -75,19 +55,15 @@ function visualWidth(text: string, opts: ResolvedFormatOptions): number {
   return width;
 }
 
-function normalizeOutputLines(lines: string[], opts: ResolvedFormatOptions): string {
+function normalizeOutputLines(lines: string[]): string {
   // Drop leading/trailing empty lines; formatter output is always compact at file edges.
   let start = 0;
   let end = lines.length;
   while (start < end && lines[start].trim() === '') start++;
   while (end > start && lines[end - 1].trim() === '') end--;
   if (start >= end) return '';
-  const cleaned = opts.trimTrailingWhitespace
-    ? lines.slice(start, end).map((line) => line.replace(/[ \t]+$/g, ''))
-    : lines.slice(start, end);
-  let text = cleaned.join('\n');
-  if (opts.finalNewline) text += '\n';
-  return text;
+  const cleaned = lines.slice(start, end).map((line) => line.replace(/[ \t]+$/g, ''));
+  return cleaned.join('\n') + '\n';
 }
 
 /* ================================================================== *
@@ -339,7 +315,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
   const frames: ExclFrame[] = [];
 
   const finishLine = () => {
-    out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
+    out.push(cur.replace(/[ \t]+$/g, ''));
     cur = '';
     lineHasContent = false;
   };
@@ -360,13 +336,13 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     if (p.kind === 'lineComment') return '';
     if (tok.kind === 'blockComment') {
       if (pRaw === '(' || pRaw === '[') return '';
-      if (pRaw === '{') return opts.spaceInsideBraces ? ' ' : '';
+      if (pRaw === '{') return ' ';
       return ' ';
     }
     if (p.kind === 'blockComment') {
       if (cRaw === ')') return '';
       if (cRaw === ']') return '';
-      if (cRaw === '}') return opts.spaceInsideBraces ? ' ' : '';
+      if (cRaw === '}') return ' ';
       return ' ';
     }
 
@@ -379,14 +355,14 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     if (cRaw === ']') return '';
     if (cRaw === '}') {
       if (pRaw === '{') return '';
-      return opts.spaceInsideBraces ? ' ' : '';
+      return ' ';
     }
     if (cRaw === ',') return '';
     if (pRaw === ',') return ' ';
     if (pRaw === '(' || pRaw === '[') return '';
     if (pRaw === '{') {
       if (cRaw === '}') return '';
-      return opts.spaceInsideBraces ? ' ' : '';
+      return ' ';
     }
 
     if (cRaw === '=' || cRaw === ':=' || cRaw === ':') return '';
@@ -453,7 +429,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     if (wantBreak) {
       const blankCount =
         !closerOwnLine && tok.newlinesBefore > 1
-          ? Math.min(opts.maxBlankLines, tok.newlinesBefore - 1)
+          ? Math.min(1, tok.newlinesBefore - 1)
           : 0;
       const breakIndent =
         isCloser && closerFrame
@@ -493,7 +469,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
 
     let tokenRaw = raw;
     if (tok.kind === 'lineComment' || tok.kind === 'directive') {
-      if (opts.trimTrailingWhitespace) tokenRaw = tokenRaw.replace(/[ \t]+$/g, '');
+      tokenRaw = tokenRaw.replace(/[ \t]+$/g, '');
     }
 
     const beforeContent = lineHasContent;
@@ -511,7 +487,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
       const parts = tokenRaw.split('\n').map((part) => part.replace(/\r$/g, ''));
       cur = (beforeContent ? cur.slice(0, cur.length - parts[0].length) : indentText(curIndentLevel, opts)) + parts[0];
       for (let p = 1; p < parts.length; p++) {
-        out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
+        out.push(cur.replace(/[ \t]+$/g, ''));
         cur = parts[p];
         lineHasContent = true;
       }
@@ -550,7 +526,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
   }
 
   if (lineHasContent || cur.trim() !== '') finishLine();
-  return normalizeOutputLines(out, opts);
+  return normalizeOutputLines(out);
 }
 
 function tokFirstLine(raw: string): string {
@@ -748,7 +724,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
   let lastWasLine = false;
 
   const flushLine = () => {
-    const line = opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur;
+    const line = cur.replace(/[ \t]+$/g, '');
     out.push(line);
     cur = '';
     hasContent = false;
@@ -792,7 +768,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
       leadingNewlines > 1 &&
       !lastWasLine
     ) {
-      pushBlankLines(Math.min(opts.maxBlankLines, leadingNewlines - 1));
+      pushBlankLines(Math.min(1, leadingNewlines - 1));
     }
 
     const flat = flatOf(node);
@@ -822,7 +798,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
       hasContent = true;
       if (renderedLines.length > 1) {
         for (let k = 0; k < renderedLines.length - 1; k++) {
-          out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
+          out.push(cur.replace(/[ \t]+$/g, ''));
           cur = renderedLines[k + 1];
         }
         hasContent = true;
@@ -835,7 +811,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
   }
 
   if (hasContent) flushLine();
-  return normalizeOutputLines(out, opts);
+  return normalizeOutputLines(out);
 }
 
 /* ================================================================== *

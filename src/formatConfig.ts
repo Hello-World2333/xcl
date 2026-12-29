@@ -1,0 +1,88 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FormatOptions } from './format.ts';
+
+export const FORMAT_CONFIG_FILENAME = '.exclfmt.json';
+export const DEFAULT_FORMAT_OPTIONS: Required<FormatOptions> = Object.freeze({
+  indentSize: 4,
+  printWidth: 100,
+});
+
+export class FormatConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FormatConfigError';
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function parseFormatConfig(text: string, filePath: string): FormatOptions {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch (error) {
+    throw new FormatConfigError(`${filePath}: JSON 解析失败：${(error as Error).message}`);
+  }
+  if (!isPlainObject(raw)) {
+    throw new FormatConfigError(`${filePath}: 配置顶层必须是 JSON 对象`);
+  }
+  const options: FormatOptions = {};
+  for (const key of Object.keys(raw)) {
+    if (key === 'indentSize') {
+      const value = raw[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 16) {
+        throw new FormatConfigError(`${filePath}: indentSize 必须是 1 到 16 的整数`);
+      }
+      options.indentSize = value;
+    } else if (key === 'printWidth') {
+      const value = raw[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10000) {
+        throw new FormatConfigError(`${filePath}: printWidth 必须是 0 到 10000 的整数（0 表示不折行）`);
+      }
+      options.printWidth = value;
+    } else {
+      throw new FormatConfigError(`${filePath}: 未知配置项 "${key}"（仅支持 indentSize、printWidth）`);
+    }
+  }
+  return options;
+}
+
+export function loadFormatConfigFile(filePath: string): FormatOptions {
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    throw new FormatConfigError(`读取 ${filePath} 失败：${(error as Error).message}`);
+  }
+  return parseFormatConfig(text, filePath);
+}
+
+/** Find the nearest `.exclfmt.json` at or above `startDir` (up to the filesystem root). */
+export function findFormatConfig(startDir: string): string | undefined {
+  let dir = path.resolve(startDir);
+  for (;;) {
+    const candidate = path.join(dir, FORMAT_CONFIG_FILENAME);
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+export interface ResolvedFormatOptions {
+  options: FormatOptions;
+  configPath?: string;
+}
+
+export function resolveFormatOptions(startDir: string, configFile?: string): ResolvedFormatOptions {
+  if (configFile !== undefined) {
+    const resolved = path.resolve(configFile);
+    return { options: loadFormatConfigFile(resolved), configPath: resolved };
+  }
+  const found = findFormatConfig(startDir);
+  if (!found) return { options: {} };
+  return { options: loadFormatConfigFile(found), configPath: found };
+}

@@ -72,38 +72,45 @@ test('CLI check/render/fmt smoke test', () => {
   }
 });
 
-test('CLI fmt supports configurable line width, indent and write mode', () => {
+test('CLI fmt reads .exclfmt.json, supports --config and --write', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcl-fmt-'));
   try {
     const input = path.join(dir, 'in.xcl');
+    const configPath = path.join(dir, '.exclfmt.json');
     fs.writeFileSync(
       input,
       'me welcome you line() lr(me lr(me lr(me you))) line() me air\n',
       'utf8',
     );
+    fs.writeFileSync(configPath, '{"indentSize":2,"printWidth":20}', 'utf8');
     const cli = new URL('../src/cli.ts', import.meta.url).pathname;
-    const fmt = spawnSync(
-      process.execPath,
-      [cli, 'fmt', input, '--indent', '2', '--print-width', '20'],
-      { encoding: 'utf8' },
-    );
+    const fmt = spawnSync(process.execPath, [cli, 'fmt', input], { encoding: 'utf8' });
     assert.equal(fmt.status, 0, fmt.stderr);
     assert.equal(
       fmt.stdout,
       'me welcome you\n  line()\nlr(\n  me\n  lr(me lr(me you))\n) line()\nme air\n',
     );
-    const write = spawnSync(process.execPath, [cli, 'fmt', input, '--write', '--print-width', '0'], {
+
+    const custom = path.join(dir, 'custom.json');
+    fs.writeFileSync(custom, '{"indentSize":4,"printWidth":20}', 'utf8');
+    const override = spawnSync(process.execPath, [cli, 'fmt', input, '--config', custom], {
       encoding: 'utf8',
     });
+    assert.equal(override.status, 0, override.stderr);
+    assert.match(override.stdout, /\nlr\(\n    me\n/);
+
+    fs.writeFileSync(configPath, '{"printWidth":0}', 'utf8');
+    const write = spawnSync(process.execPath, [cli, 'fmt', input, '--write'], { encoding: 'utf8' });
     assert.equal(write.status, 0, write.stderr);
     assert.equal(
       fs.readFileSync(input, 'utf8'),
       'me welcome you line()\nlr(me lr(me lr(me you))) line()\nme air\n',
     );
-    const bad = spawnSync(process.execPath, [cli, 'fmt', input, '--indent', '0'], {
-      encoding: 'utf8',
-    });
+
+    fs.writeFileSync(configPath, '{"indent":2}', 'utf8');
+    const bad = spawnSync(process.execPath, [cli, 'fmt', input], { encoding: 'utf8' });
     assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /未知配置项 "indent"/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
