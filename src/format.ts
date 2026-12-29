@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 /**
  * EXCL / XCL source formatters.
  *
@@ -6,7 +9,7 @@
  * works on a lossless token stream and only changes whitespace that is known to be
  * syntactically insignificant (indentation, spacing between separated tokens, inner
  * brace padding and line wrapping). Macro definitions and macro-key adjacency are
- * preserved.
+ * preserved, including macro keys defined in files pulled in via `#include`.
  *
  * XCL is whitespace-insensitive; the XCL formatter parses top-level expressions and
  * structural calls, reflows them within the configured width and keeps `line()` as
@@ -30,6 +33,14 @@ export interface FormatOptions {
   trimTrailingWhitespace?: boolean;
   /** Maximum consecutive blank lines to keep (default 1; 0 removes them). */
   maxBlankLines?: number;
+}
+
+/** Formatting context (not stored in `.exclfmt.json`). */
+export interface FormatContext {
+  /** Path of the EXCL file being formatted, used to resolve relative `#include`s. */
+  filePath?: string;
+  /** Optional file reader (e.g. unsaved editor buffers); defaults to `node:fs`. */
+  readFile?: (filePath: string) => string | undefined;
 }
 
 export interface FormatResult {
@@ -232,19 +243,101 @@ function scanExclTokens(source: string): ExclToken[] {
   return tokens;
 }
 
-function isPunctuationKey(raw: string): boolean {
-  return !/[A-Za-z0-9_]/.test(raw);
+function unescapeIncludePath(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const esc = raw[++i] ?? '';
+    if (esc === 'n') out += '\n';
+    else if (esc === 't') out += '\t';
+    else if (esc === 'r') out += '\r';
+    else if (esc === '"') out += '"';
+    else if (esc === '\\') out += '\\';
+    else if (esc === '0') out += '\0';
+    else if (esc === 'u' && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 1, i + 5))) {
+      out += String.fromCharCode(parseInt(raw.slice(i + 1, i + 5), 16));
+      i += 4;
+    } else {
+      out += esc;
+    }
+  }
+  return out;
 }
 
-function collectProtectedMacroTokens(tokens: ExclToken[]): Set<number> {
-  const keys = new Set<string>();
-  for (const tok of tokens) {
-    if (tok.kind !== 'directive') continue;
-    if (!/^#define\b/.test(tok.raw)) continue;
-    const rest = tok.raw.replace(/^#define\b/, '').trimStart();
-    const m = /^(\S+)/.exec(rest);
-    if (m && isPunctuationKey(m[1])) keys.add(m[1]);
+/** Extract the macro key: the contiguous token sequence right after `#define`. */
+function parseDefineKey(directiveRaw: string): string | undefined {
+  const rest = directiveRaw.replace(/^#define\b/, '').trimStart();
+  const parts = scanExclTokens(rest);
+  if (parts.length === 0) return undefined;
+  let key = parts[0].raw;
+  let prev = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    if (prev.end !== parts[i].start) break;
+    key += parts[i].raw;
+    prev = parts[i];
   }
+  return key;
+}
+
+/** Collect every macro key defined in the file and in its recursive `#include`s. */
+function collectMacroKeys(
+  source: string,
+  context: FormatContext,
+  rootTokens?: ExclToken[],
+): Set<string> {
+  const keys = new Set<string>();
+  const visited = new Set<string>();
+  const readSource = (filePath: string): string | undefined => {
+    if (context.readFile) {
+      const content = context.readFile(filePath);
+      return typeof content === 'string' ? content : undefined;
+    }
+    try {
+      return fs.readFileSync(filePath, 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const visit = (text: string, filePath: string | undefined, preScanned?: ExclToken[]) => {
+    const current = filePath ? path.resolve(filePath) : undefined;
+    if (current) {
+      if (visited.has(current)) return;
+      visited.add(current);
+    }
+    const scanned = preScanned ?? scanExclTokens(text);
+    const baseDir = current ? path.dirname(current) : process.cwd();
+    for (const tok of scanned) {
+      if (tok.kind !== 'directive') continue;
+      if (/^#define\b/.test(tok.raw)) {
+        const key = parseDefineKey(tok.raw);
+        if (key) keys.add(key);
+      } else if (/^#include\b/.test(tok.raw)) {
+        const m = /^#include\s+"((?:\\.|[^"\\])*)"/.exec(tok.raw.replace(/\r$/, ''));
+        if (!m) continue;
+        const includeName = unescapeIncludePath(m[1]);
+        const target = path.isAbsolute(includeName)
+          ? path.resolve(includeName)
+          : path.resolve(baseDir, includeName);
+        if (visited.has(target)) continue;
+        const included = readSource(target);
+        if (included !== undefined) visit(included, target);
+      }
+    }
+  };
+  visit(source, context.filePath, rootTokens);
+  return keys;
+}
+
+function collectProtectedMacroTokens(
+  tokens: ExclToken[],
+  source: string,
+  context: FormatContext,
+): Set<number> {
+  const keys = collectMacroKeys(source, context, tokens);
   const protectedIdx = new Set<number>();
   if (keys.size === 0) return protectedIdx;
   const codeIndexes: number[] = [];
@@ -253,23 +346,24 @@ function collectProtectedMacroTokens(tokens: ExclToken[]): Set<number> {
     if (tok.kind === 'lineComment' || tok.kind === 'blockComment' || tok.kind === 'directive') continue;
     codeIndexes.push(i);
   }
-  for (let k = 0; k < codeIndexes.length; k++) {
+  let k = 0;
+  while (k < codeIndexes.length) {
     const first = tokens[codeIndexes[k]];
-    if (keys.has(first.raw)) {
-      protectedIdx.add(codeIndexes[k]);
-      continue;
-    }
+    let matchedCount = keys.has(first.raw) ? 1 : 0;
     let concat = first.raw;
     for (let j = k + 1; j < codeIndexes.length; j++) {
       const prev = tokens[codeIndexes[j - 1]];
       const cur = tokens[codeIndexes[j]];
       if (prev.end !== cur.start) break;
       concat += cur.raw;
-      if (concat.length > 32) break;
-      if (keys.has(concat)) {
-        for (let p = k; p <= j; p++) protectedIdx.add(codeIndexes[p]);
-        break;
-      }
+      if (concat.length > 256) break;
+      if (keys.has(concat)) matchedCount = j - k + 1;
+    }
+    if (matchedCount > 0) {
+      for (let p = k; p < k + matchedCount; p++) protectedIdx.add(codeIndexes[p]);
+      k += matchedCount;
+    } else {
+      k++;
     }
   }
   return protectedIdx;
@@ -319,12 +413,16 @@ interface ExclFrame {
   broken: boolean;
 }
 
-function formatExclSource(source: string, options: FormatOptions = {}): string {
+function formatExclSource(
+  source: string,
+  options: FormatOptions = {},
+  context: FormatContext = {},
+): string {
   const opts = resolveOptions(options);
   const tokens = scanExclTokens(source);
   if (tokens.length === 0) return '';
 
-  const protectedIdx = collectProtectedMacroTokens(tokens);
+  const protectedIdx = collectProtectedMacroTokens(tokens, source, context);
   const arrowDash = new Set<number>();
   const arrowGt = new Set<number>();
   for (let i = 0; i + 1 < tokens.length; i++) {
@@ -378,10 +476,10 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
       return ' ';
     }
 
-    // Macro keys made of punctuation must keep their original adjacency.
-    if ((pProtected || cProtected) && (isPunctuationKey(pRaw) || isPunctuationKey(cRaw))) {
-      return tok.whitespaceBefore ? ' ' : '';
-    }
+    // Any token belonging to a macro key occurrence keeps its original surrounding
+    // spacing: multi-token keys (e.g. `a|b`, `123abc`, `:::`) must stay contiguous,
+    // and single-token operator macros (e.g. `.`) must not get pulled into neighbors.
+    if (pProtected || cProtected) return tok.whitespaceBefore ? ' ' : '';
 
     if (cRaw === ')') return '';
     if (cRaw === ']') return '';
@@ -850,8 +948,12 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
  * Public API
  * ================================================================== */
 
-export function formatExcl(source: string, options: FormatOptions = {}): FormatResult {
-  const text = formatExclSource(source, options);
+export function formatExcl(
+  source: string,
+  options: FormatOptions = {},
+  context: FormatContext = {},
+): FormatResult {
+  const text = formatExclSource(source, options, context);
   return { text, changed: text !== source };
 }
 
@@ -864,6 +966,7 @@ export function formatCode(
   source: string,
   language: FormatLanguage,
   options: FormatOptions = {},
+  context: FormatContext = {},
 ): FormatResult {
-  return language === 'xcl' ? formatXcl(source, options) : formatExcl(source, options);
+  return language === 'xcl' ? formatXcl(source, options) : formatExcl(source, options, context);
 }

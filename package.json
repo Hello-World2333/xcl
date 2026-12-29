@@ -1,6 +1,6 @@
 {
   "name": "@linyun-host/xcl",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "XCL 渲染器 CLI（TypeScript / Node ESM）",
   "type": "module",
   "bin": {
