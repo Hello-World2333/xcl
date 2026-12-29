@@ -72,6 +72,21 @@ test('CLI check/render/format smoke test', () => {
   }
 });
 
+test('CLI accepts XCL longer than 4096 chars and over 16384 expanded strokes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcl-large-'));
+  try {
+    const input = path.join(dir, 'large.xcl');
+    const huge = Array.from({ length: 1200 }, () => 'q(q(q(me)))').join(' ');
+    fs.writeFileSync(input, huge + '\n', 'utf8');
+    assert.ok(huge.length > 4096);
+    const cli = new URL('../src/cli.ts', import.meta.url).pathname;
+    const check = spawnSync(process.execPath, [cli, 'check', input], { encoding: 'utf8' });
+    assert.equal(check.status, 0, check.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('CLI format reads .exclfmt.json, supports --config and --write', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xcl-format-'));
   try {

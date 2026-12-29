@@ -60,7 +60,6 @@ export function visualShape(
       shape = repeat(child.shape, n.op);
       ghost = shape.map((_, i) => child.ghost[i % Math.max(1, child.shape.length)] ?? false);
     }
-    if (shape.length > 16384) throw new Error('字形过于复杂');
     return { shape, ghost };
   }
 

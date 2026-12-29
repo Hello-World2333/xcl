@@ -16,8 +16,7 @@ import type { Shape } from './geometry.ts';
 import { formatXcl } from './format.ts';
 import { resolveFormatOptions } from './formatConfig.ts';
 
-const VERSION = '0.1.38';
-const XCL_MAX_LENGTH = 4096;
+const VERSION = '0.1.39';
 
 function usage(): string {
   return `XCL 渲染器 CLI ${VERSION}
@@ -134,9 +133,6 @@ function validateSource(text: string): { nodes: Node[]; diagnostics: string[] } 
   if (!text.trim()) {
     return { nodes: [], diagnostics: ['请输入 XCL'] };
   }
-  if (text.length > XCL_MAX_LENGTH) {
-    diagnostics.push(`XCL 最多 ${XCL_MAX_LENGTH} 字符`);
-  }
   const result = parseDslResult(text, dict);
   for (const err of result.errors) {
     const { line, col } = offsetToLineCol(text, err.pos);
@@ -162,7 +158,6 @@ function validateSource(text: string): { nodes: Node[]; diagnostics: string[] } 
     }
   }
   if (total === 0) diagnostics.push('XCL 必须包含可见字形');
-  if (total > 16384) diagnostics.push('XCL 展开后总计不能超过 16384 笔画');
   return { nodes: result.nodes, diagnostics };
 }
 

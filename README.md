@@ -62,7 +62,7 @@ node --test tests/*.test.ts
 - `src/dictionary.ts` 加载 `data/words.json`（从 `~/linyun-xing-wiki/src/data/words.json` 复制的只读副本，共 1425 条，含独体坐标与结构构件），递归求字形并带环检测与缓存。
 - `src/dsl.ts` 解析/序列化/求值 XCL 节点，未知词、缺参、未知修饰符、参数过多等给出定位诊断。
 - `src/render.ts` 生成单字形标准字格 SVG（`viewBox="-1.1 -1.1 2.2 2.2"`）与整句 SVG（格子留白、字距、行距、空槽占位）。
-- `src/format.ts` 提供 XCL 格式化器、`src/formatConfig.ts` 读取 `.exclfmt.json`（均与 excl 仓库同步）；`src/cli.ts` 提供 `render / check / format / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
+- `src/format.ts` 提供 XCL 格式化器、`src/formatConfig.ts` 读取 `.exclfmt.json`（均与 excl 仓库同步）；`src/cli.ts` 提供 `render / check / format / ast / words` 子命令；`check` 会校验指数 ≤64、坐标有限性等；不限制 XCL 字符数与展开笔画总数。
 - 输出格式为 SVG / HTML；不依赖任何第三方 npm 包。
 
 ## npm 安装

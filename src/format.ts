@@ -521,7 +521,7 @@ function expandMacroText(text: string, macros: Map<string, string>, maxDepth = 3
   const seen = new Set<string>([cur]);
   for (let depth = 0; depth < maxDepth; depth++) {
     const next = replaceFirstMacro(cur, macros);
-    if (next === undefined || next === cur || next.length > 4096 || seen.has(next)) return cur;
+    if (next === undefined || next === cur || seen.has(next)) return cur;
     seen.add(next);
     cur = next;
   }
