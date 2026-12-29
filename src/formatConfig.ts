@@ -5,8 +5,16 @@ import type { FormatOptions } from './format.ts';
 export const FORMAT_CONFIG_FILENAME = '.exclfmt.json';
 export const DEFAULT_FORMAT_OPTIONS: Required<FormatOptions> = Object.freeze({
   indentSize: 4,
+  useTabs: false,
   printWidth: 100,
+  spaceInsideBraces: true,
+  finalNewline: true,
+  trimTrailingWhitespace: true,
+  maxBlankLines: 1,
 });
+
+const SUPPORTED_KEYS_TEXT =
+  'indentSize、useTabs、printWidth、spaceInsideBraces、finalNewline、trimTrailingWhitespace、maxBlankLines';
 
 export class FormatConfigError extends Error {
   constructor(message: string) {
@@ -17,6 +25,14 @@ export class FormatConfigError extends Error {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function expectBoolean(raw: Record<string, unknown>, key: keyof FormatOptions, filePath: string): boolean {
+  const value = raw[key];
+  if (typeof value !== 'boolean') {
+    throw new FormatConfigError(`${filePath}: ${key} 必须是 true 或 false`);
+  }
+  return value;
 }
 
 export function parseFormatConfig(text: string, filePath: string): FormatOptions {
@@ -43,8 +59,21 @@ export function parseFormatConfig(text: string, filePath: string): FormatOptions
         throw new FormatConfigError(`${filePath}: printWidth 必须是 0 到 10000 的整数（0 表示不折行）`);
       }
       options.printWidth = value;
+    } else if (key === 'maxBlankLines') {
+      const value = raw[key];
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 1000) {
+        throw new FormatConfigError(`${filePath}: maxBlankLines 必须是 0 到 1000 的整数`);
+      }
+      options.maxBlankLines = value;
+    } else if (
+      key === 'useTabs' ||
+      key === 'spaceInsideBraces' ||
+      key === 'finalNewline' ||
+      key === 'trimTrailingWhitespace'
+    ) {
+      options[key] = expectBoolean(raw, key, filePath);
     } else {
-      throw new FormatConfigError(`${filePath}: 未知配置项 "${key}"（仅支持 indentSize、printWidth）`);
+      throw new FormatConfigError(`${filePath}: 未知配置项 "${key}"（仅支持 ${SUPPORTED_KEYS_TEXT}）`);
     }
   }
   return options;

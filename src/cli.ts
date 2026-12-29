@@ -16,7 +16,7 @@ import type { Shape } from './geometry.ts';
 import { formatXcl } from './format.ts';
 import { resolveFormatOptions } from './formatConfig.ts';
 
-const VERSION = '0.1.34';
+const VERSION = '0.1.35';
 const XCL_MAX_LENGTH = 4096;
 
 function usage(): string {
@@ -27,7 +27,7 @@ function usage(): string {
              [--stroke COLOR] [--background COLOR|transparent] [--stroke-width N]
              [--line-spacing N] [--letter-spacing N]
   xcl check <input.xcl>
-  xcl fmt <input.xcl> [-o output | --write] [--config FILE]
+  xcl format <input.xcl> [-o output | --write] [--config FILE]
   xcl ast <input.xcl>
   xcl words [query]
   xcl version
@@ -36,10 +36,12 @@ function usage(): string {
 说明:
   - 输入为 - 时从标准输入读取。
   - render 默认输出整句 SVG；--format html 输出带深色背景和源码的预览页。
-  - fmt 只把 line() 当作语义换行：合并多余空白、按行宽展开结构调用；默认输出到 stdout，
+  - format 只把 line() 当作语义换行：合并多余空白、按行宽展开结构调用；默认输出到 stdout，
     -o 写文件，--write 原地覆盖；从输入文件所在目录（stdin 用当前目录）向上查找最近的
-    .exclfmt.json，也可用 --config FILE 指定配置；.exclfmt.json 仅支持可选的 indentSize
-    （默认 4，1..16）与 printWidth（默认 100，0 不折行）。
+    .exclfmt.json，也可用 --config FILE 指定配置；.exclfmt.json 支持可选键 indentSize
+    （默认 4，1..16）、useTabs（默认 false）、printWidth（默认 100，0 不折行）、
+    spaceInsideBraces（默认 true）、finalNewline（默认 true）、trimTrailingWhitespace（默认 true）、
+    maxBlankLines（默认 1，0 删除空行）。命令行不提供这些风格开关。
   - 字形词库随项目 data/words.json 提供（来自 linyun-xing-wiki 的只读副本）。
 `;
 }
@@ -228,7 +230,7 @@ function main(): number {
     return diagnostics.length > 0 ? 1 : 0;
   }
 
-  if (args.command === 'fmt') {
+  if (args.command === 'format') {
     try {
       parseDsl(input.source, dict);
     } catch (e) {

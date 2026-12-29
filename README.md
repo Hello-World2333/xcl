@@ -19,8 +19,8 @@ node src/cli.ts render ../excl/examples/valid.xcl -o out.svg --size 96
 node src/cli.ts render ../excl/examples/valid.xcl --format html -o out.html
 
 # 格式化 XCL / 查看 AST / 查词
-node src/cli.ts fmt input.xcl
-node src/cli.ts fmt input.xcl --write
+node src/cli.ts format input.xcl
+node src/cli.ts format input.xcl --write
 node src/cli.ts ast input.xcl
 node src/cli.ts words love
 
@@ -42,7 +42,7 @@ node --test tests/*.test.ts
 
 输入为 `-` 时从 stdin 读取。
 
-`fmt` 的配置来自仓库级 `.exclfmt.json`：从输入文件所在目录（stdin 用当前目录）向上查找最近的配置文件，也可用 `--config FILE` 指定；只支持两个可选键 `indentSize`（默认 4，1..16）与 `printWidth`（默认 100，0 不折行）。默认写 stdout，`-o FILE` 写文件，`--write` / `-w` 原地覆盖。格式化先校验 XCL 语法，只把 `line()` 当作语义换行：合并多余空白，超宽时把结构调用参数逐行缩进展开，闭合 `)` 对齐调用缩进。
+`format` 的配置来自仓库级 `.exclfmt.json`：从输入文件所在目录（stdin 用当前目录）向上查找最近的配置文件，也可用 `--config FILE` 指定；支持可选键 `indentSize`（默认 4，1..16）、`useTabs`（默认 false）、`printWidth`（默认 100，0 不折行）、`spaceInsideBraces`（默认 true）、`finalNewline`（默认 true）、`trimTrailingWhitespace`（默认 true）、`maxBlankLines`（默认 1，0 删除空行）；命令行不提供这些风格开关。默认写 stdout，`-o FILE` 写文件，`--write` / `-w` 原地覆盖。格式化先校验 XCL 语法，只把 `line()` 当作语义换行：合并多余空白，超宽时把结构调用参数逐行缩进展开，闭合 `)` 对齐调用缩进。
 
 ## XCL 语法（与 linyun-xing-wiki 渲染器一致）
 
@@ -62,7 +62,7 @@ node --test tests/*.test.ts
 - `src/dictionary.ts` 加载 `data/words.json`（从 `~/linyun-xing-wiki/src/data/words.json` 复制的只读副本，共 1425 条，含独体坐标与结构构件），递归求字形并带环检测与缓存。
 - `src/dsl.ts` 解析/序列化/求值 XCL 节点，未知词、缺参、未知修饰符、参数过多等给出定位诊断。
 - `src/render.ts` 生成单字形标准字格 SVG（`viewBox="-1.1 -1.1 2.2 2.2"`）与整句 SVG（格子留白、字距、行距、空槽占位）。
-- `src/format.ts` 提供 XCL 格式化器、`src/formatConfig.ts` 读取 `.exclfmt.json`（均与 excl 仓库同步）；`src/cli.ts` 提供 `render / check / fmt / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
+- `src/format.ts` 提供 XCL 格式化器、`src/formatConfig.ts` 读取 `.exclfmt.json`（均与 excl 仓库同步）；`src/cli.ts` 提供 `render / check / format / ast / words` 子命令；`check` 会校验 4096 字符上限、指数 ≤64、展开笔画数 ≤16384 与坐标有限性。
 - 输出格式为 SVG / HTML；不依赖任何第三方 npm 包。
 
 ## npm 安装

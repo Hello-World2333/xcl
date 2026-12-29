@@ -18,8 +18,18 @@ export type FormatLanguage = 'excl' | 'xcl';
 export interface FormatOptions {
   /** Spaces per indentation level (default 4). */
   indentSize?: number;
+  /** Use tabs instead of spaces for indentation (default false). */
+  useTabs?: boolean;
   /** Preferred maximum line width; 0 disables wrapping (default 100). */
   printWidth?: number;
+  /** Add spaces inside single-line braces `{ a=1 }` (default true). */
+  spaceInsideBraces?: boolean;
+  /** Keep a final newline in non-empty output (default true). */
+  finalNewline?: boolean;
+  /** Strip trailing whitespace from output lines (default true). */
+  trimTrailingWhitespace?: boolean;
+  /** Maximum consecutive blank lines to keep (default 1; 0 removes them). */
+  maxBlankLines?: number;
 }
 
 export interface FormatResult {
@@ -29,7 +39,12 @@ export interface FormatResult {
 
 interface ResolvedFormatOptions {
   indentSize: number;
+  useTabs: boolean;
   printWidth: number;
+  spaceInsideBraces: boolean;
+  finalNewline: boolean;
+  trimTrailingWhitespace: boolean;
+  maxBlankLines: number;
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -40,13 +55,18 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
 function resolveOptions(options: FormatOptions = {}): ResolvedFormatOptions {
   return {
     indentSize: clampInt(options.indentSize, 4, 1, 16),
+    useTabs: options.useTabs === true,
     printWidth: options.printWidth === undefined ? 100 : clampInt(options.printWidth, 100, 0, 10000),
+    spaceInsideBraces: options.spaceInsideBraces !== false,
+    finalNewline: options.finalNewline !== false,
+    trimTrailingWhitespace: options.trimTrailingWhitespace !== false,
+    maxBlankLines: options.maxBlankLines === undefined ? 1 : clampInt(options.maxBlankLines, 1, 0, 1000),
   };
 }
 
 function indentText(level: number, opts: ResolvedFormatOptions): string {
   if (level <= 0) return '';
-  return ' '.repeat(level * opts.indentSize);
+  return opts.useTabs ? '\t'.repeat(level) : ' '.repeat(level * opts.indentSize);
 }
 
 function visualWidth(text: string, opts: ResolvedFormatOptions): number {
@@ -55,15 +75,27 @@ function visualWidth(text: string, opts: ResolvedFormatOptions): number {
   return width;
 }
 
-function normalizeOutputLines(lines: string[]): string {
+function normalizeOutputLines(lines: string[], opts: ResolvedFormatOptions): string {
   // Drop leading/trailing empty lines; formatter output is always compact at file edges.
   let start = 0;
   let end = lines.length;
   while (start < end && lines[start].trim() === '') start++;
   while (end > start && lines[end - 1].trim() === '') end--;
   if (start >= end) return '';
-  const cleaned = lines.slice(start, end).map((line) => line.replace(/[ \t]+$/g, ''));
-  return cleaned.join('\n') + '\n';
+  const slice = lines.slice(start, end);
+  const cleaned: string[] = [];
+  let blankRun = 0;
+  for (const line of slice) {
+    const text = opts.trimTrailingWhitespace ? line.replace(/[ \t]+$/g, '') : line;
+    if (text.trim() === '') {
+      blankRun++;
+      if (blankRun <= opts.maxBlankLines) cleaned.push(text);
+    } else {
+      blankRun = 0;
+      cleaned.push(text);
+    }
+  }
+  return cleaned.join('\n') + (opts.finalNewline ? '\n' : '');
 }
 
 /* ================================================================== *
@@ -315,7 +347,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
   const frames: ExclFrame[] = [];
 
   const finishLine = () => {
-    out.push(cur.replace(/[ \t]+$/g, ''));
+    out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
     cur = '';
     lineHasContent = false;
   };
@@ -355,14 +387,14 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     if (cRaw === ']') return '';
     if (cRaw === '}') {
       if (pRaw === '{') return '';
-      return ' ';
+      return opts.spaceInsideBraces ? ' ' : '';
     }
     if (cRaw === ',') return '';
     if (pRaw === ',') return ' ';
     if (pRaw === '(' || pRaw === '[') return '';
     if (pRaw === '{') {
       if (cRaw === '}') return '';
-      return ' ';
+      return opts.spaceInsideBraces ? ' ' : '';
     }
 
     if (cRaw === '=' || cRaw === ':=' || cRaw === ':') return '';
@@ -429,7 +461,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     if (wantBreak) {
       const blankCount =
         !closerOwnLine && tok.newlinesBefore > 1
-          ? Math.min(1, tok.newlinesBefore - 1)
+          ? Math.min(opts.maxBlankLines, tok.newlinesBefore - 1)
           : 0;
       const breakIndent =
         isCloser && closerFrame
@@ -468,7 +500,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
     }
 
     let tokenRaw = raw;
-    if (tok.kind === 'lineComment' || tok.kind === 'directive') {
+    if ((tok.kind === 'lineComment' || tok.kind === 'directive') && opts.trimTrailingWhitespace) {
       tokenRaw = tokenRaw.replace(/[ \t]+$/g, '');
     }
 
@@ -487,7 +519,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
       const parts = tokenRaw.split('\n').map((part) => part.replace(/\r$/g, ''));
       cur = (beforeContent ? cur.slice(0, cur.length - parts[0].length) : indentText(curIndentLevel, opts)) + parts[0];
       for (let p = 1; p < parts.length; p++) {
-        out.push(cur.replace(/[ \t]+$/g, ''));
+        out.push(opts.trimTrailingWhitespace ? cur.replace(/[ \t]+$/g, '') : cur);
         cur = parts[p];
         lineHasContent = true;
       }
@@ -526,7 +558,7 @@ function formatExclSource(source: string, options: FormatOptions = {}): string {
   }
 
   if (lineHasContent || cur.trim() !== '') finishLine();
-  return normalizeOutputLines(out);
+  return normalizeOutputLines(out, opts);
 }
 
 function tokFirstLine(raw: string): string {
@@ -811,7 +843,7 @@ function formatXclSource(source: string, options: FormatOptions = {}): string {
   }
 
   if (hasContent) flushLine();
-  return normalizeOutputLines(out);
+  return normalizeOutputLines(out, opts);
 }
 
 /* ================================================================== *
